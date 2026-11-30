@@ -10,7 +10,9 @@ use std::io::Write;
 
 use crate::IndexBuffer;
 use crate::LodMeshData;
+use crate::LodMeshExtData;
 use crate::LodMeshHeader;
+use crate::LodMeshHeaderExt;
 use crate::MaterialsDeserialized;
 use crate::MeshHeader;
 use crate::Quaternion;
@@ -36,7 +38,8 @@ pub struct StaticMesh {
     pub bone_indices: Vec<i32>,
     pub matlib: MaterialsDeserialized,
     pub mesh_header: LodMeshHeader,
-    pub unk_20b: Option<[u8; 20]>,
+    pub lod_mesh_header_ext: Option<LodMeshHeaderExt>,
+    pub ext_data: Option<LodMeshExtData>,
     pub lod_meshes: Vec<LodMeshData>,
 }
 
@@ -90,16 +93,21 @@ impl StaticMesh {
         let mesh_header = LodMeshHeader::from_le_unsized(&buf[*data_offset..])?;
         *data_offset += size_of::<LodMeshHeader>();
 
-        let unk_20b = if header.unk_2c != 0 {
-            let u = read_bytes(buf, *data_offset);
-            *data_offset += 20;
-            Some(u)
+        let lod_mesh_header_ext = if header.lod_ext_format != 0 {
+            let ext = LodMeshHeaderExt::from_le_unsized(&buf[*data_offset..])?;
+            *data_offset += size_of::<LodMeshHeaderExt>();
+            Some(ext)
         } else {
             None
         };
 
         let ret = mesh_header.read_meshes(buf, data_offset)?;
         let lod_meshes = mesh_header.read_data(buf, data_offset, ret)?;
+
+        let ext_data = match &lod_mesh_header_ext {
+            Some(ext) => Some(ext.read_data(mesh_header.num_lods as usize, buf, data_offset)?),
+            None => None,
+        };
 
         Ok(Self {
             header,
@@ -109,7 +117,8 @@ impl StaticMesh {
             bone_indices,
             matlib,
             mesh_header,
-            unk_20b,
+            lod_mesh_header_ext,
+            ext_data,
             lod_meshes,
         })
     }
@@ -161,9 +170,9 @@ impl StaticMesh {
 
         w.write_all(&self.mesh_header.to_le_bytes())?;
         *data_offset += size_of::<LodMeshHeader>();
-        if let Some(unk20b) = &self.unk_20b {
-            w.write_all(unk20b)?;
-            *data_offset += 20;
+        if let Some(ext) = &self.lod_mesh_header_ext {
+            w.write_all(&ext.to_le_bytes())?;
+            *data_offset += size_of::<LodMeshHeaderExt>();
         }
 
         align_pad(w, data_offset, 16)?;
@@ -222,6 +231,10 @@ impl StaticMesh {
                 w.write_all(&lod.shadow_ibuf)?;
                 *data_offset += lod.shadow_ibuf.len();
             }
+        }
+
+        if let Some(ext_data) = &self.ext_data {
+            ext_data.write(w, data_offset)?;
         }
 
         align_pad(w, data_offset, 16)?;
@@ -390,7 +403,7 @@ pub struct StaticMeshHeader {
     /// maybe?
     pub num_bones: u32,
     pub unk_28: i32,
-    pub unk_2c: i32,
+    pub lod_ext_format: i32,
 }
 
 impl StaticMeshHeader {
@@ -444,11 +457,11 @@ impl StaticMeshHeader {
             });
         }
 
-        let unk_2c = read_i32_le(buf, 0x2c);
-        if ![0, 2].contains(&unk_2c) {
+        let lod_ext_format = read_i32_le(buf, 0x2c);
+        if ![0, 2].contains(&lod_ext_format) {
             return Err(VolitionError::UnexpectedValue {
-                desc: "StaticMesh::unk_2c expected 0 or 2",
-                got: unk_2c,
+                desc: "StaticMesh::lod_ext_format expected 0 or 2",
+                got: lod_ext_format,
             });
         }
 
@@ -464,7 +477,7 @@ impl StaticMeshHeader {
             bounding_radius: read_f32_le(buf, 0x20),
             num_bones,
             unk_28: read_i32_le(buf, 0x28),
-            unk_2c,
+            lod_ext_format,
         })
     }
 
@@ -482,7 +495,7 @@ impl StaticMeshHeader {
         bytes[0x20..0x24].copy_from_slice(&self.bounding_radius.to_le_bytes());
         bytes[0x24..0x28].copy_from_slice(&self.num_bones.to_le_bytes());
         bytes[0x28..0x2c].copy_from_slice(&self.unk_28.to_le_bytes());
-        bytes[0x2c..0x30].copy_from_slice(&self.unk_2c.to_le_bytes());
+        bytes[0x2c..0x30].copy_from_slice(&self.lod_ext_format.to_le_bytes());
 
         bytes
     }
@@ -571,7 +584,7 @@ mod tests {
         buf.extend_from_slice(&6.0_f32.to_le_bytes()); // radius
         buf.extend_from_slice(&7_u32.to_le_bytes()); // num_bones
         buf.extend_from_slice(&8_i32.to_le_bytes()); // unk_28
-        buf.extend_from_slice(&2_i32.to_le_bytes()); // unk_2c
+        buf.extend_from_slice(&2_i32.to_le_bytes()); // lod_ext_format
 
         let hed = StaticMeshHeader::from_le_unsized(&buf).unwrap();
         assert_eq!(buf, hed.to_le_bytes());

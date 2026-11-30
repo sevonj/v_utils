@@ -191,10 +191,10 @@ fn header_ui(ui: &mut egui::Ui, header: &StaticMeshHeader) {
 
         body.row(ROW_H, |mut row| {
             row.col(|ui| {
-                ui.label("unk_2c:");
+                ui.label("lod_ext_format:");
             });
             row.col(|ui| {
-                ui.monospace(format!("{:08X?}", header.unk_2c));
+                ui.monospace(format!("{:08X?}", header.lod_ext_format));
             });
         });
     });
