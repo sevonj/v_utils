@@ -8,8 +8,7 @@
 
 use std::error::Error;
 
-use crate::Packfile;
-use crate::StaticMeshHeader;
+use crate::FileType;
 
 #[derive(Debug)]
 pub enum VolitionError {
@@ -44,12 +43,10 @@ pub enum VolitionError {
     },
     CStringRanOutOfBytes(usize),
 
-    InvalidPackfileSignature(i32),
-    UnknownPackfileVersion(i32),
-    PackfileCompression,
+    InvalidSignature(FileType, i32),
+    UnknownVersion(FileType, u32),
 
-    InvalidStaticMeshSignature(i32),
-    UnknownStaticMeshVersion(i16),
+    PackfileCompression,
 }
 
 impl std::fmt::Display for VolitionError {
@@ -88,27 +85,17 @@ impl std::fmt::Display for VolitionError {
             CStringRanOutOfBytes(len) => {
                 write!(f, "Buffer ran out before cstr nullterm. len: {len}")
             }
-            InvalidPackfileSignature(got) => write!(
+            InvalidSignature(kind, got) => write!(
                 f,
-                "Invalid packfile signature: expected {:08X?}, got {got:08X?}",
-                Packfile::SIGNATURE
+                "Invalid signature for {kind:?}: expected {:08X?}, got {got:08X?}",
+                kind.signature()
             ),
-            UnknownPackfileVersion(got) => write!(
+            UnknownVersion(kind, got) => write!(
                 f,
-                "Unknown packfile version: expected {:08X?}, got {got:08X?}",
-                Packfile::VERSION
+                "Unknown version for {kind:?}: expected {:08X?}, got {got:08X?}",
+                kind.version()
             ),
             PackfileCompression => write!(f, "Packfile compression not yet supported"),
-            InvalidStaticMeshSignature(got) => write!(
-                f,
-                "Invalid static mesh signature: expected {:08X?}, got {got:08X?}",
-                StaticMeshHeader::SIGNATURE
-            ),
-            UnknownStaticMeshVersion(got) => write!(
-                f,
-                "Unknown static mesh version: expected {:08X?}, got {got:08X?}",
-                StaticMeshHeader::VERSION
-            ),
         }
     }
 }

@@ -8,6 +8,7 @@
 
 use std::io::Write;
 
+use crate::FileType;
 use crate::IndexBuffer;
 use crate::LodMeshData;
 use crate::LodMeshExtData;
@@ -427,7 +428,10 @@ impl StaticMeshHeader {
 
         let version = read_i16_le(buf, 0x4);
         if version != Self::VERSION {
-            return Err(VolitionError::UnknownStaticMeshVersion(version));
+            return Err(VolitionError::UnknownVersion(
+                FileType::Packfile,
+                version as u32,
+            ));
         }
 
         let num_textures = read_u16_le(buf, 0xc);

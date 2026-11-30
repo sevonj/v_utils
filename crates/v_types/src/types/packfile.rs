@@ -6,6 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+use crate::FileType;
 use crate::error::VolitionError;
 use crate::util::*;
 
@@ -117,12 +118,15 @@ impl Packfile {
 
         let magic = read_i32_le(buf, 0);
         if magic != Self::SIGNATURE {
-            return Err(VolitionError::InvalidPackfileSignature(magic));
+            return Err(VolitionError::InvalidSignature(FileType::Packfile, magic));
         }
 
         let version = read_i32_le(buf, 0x4);
         if version != Self::VERSION {
-            return Err(VolitionError::UnknownPackfileVersion(version));
+            return Err(VolitionError::UnknownVersion(
+                FileType::Packfile,
+                version as u32,
+            ));
         }
 
         let len_compressed = read_i32_le(buf, 0x16c);

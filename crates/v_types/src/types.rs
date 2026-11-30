@@ -37,3 +37,28 @@ pub use static_mesh::StaticMesh;
 pub use static_mesh::StaticMeshHeader;
 pub use static_mesh::StaticMeshNavpoint;
 pub use vector::Vector;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileType {
+    Chunk,
+    Packfile,
+    StaticMesh,
+}
+
+impl FileType {
+    pub fn signature(&self) -> i32 {
+        match self {
+            FileType::Chunk => ChunkHeader::SIGNATURE,
+            FileType::Packfile => Packfile::SIGNATURE,
+            FileType::StaticMesh => StaticMeshHeader::SIGNATURE,
+        }
+    }
+
+    pub fn version(&self) -> u32 {
+        match self {
+            FileType::Chunk => ChunkHeader::VERSION,
+            FileType::Packfile => Packfile::VERSION as u32,
+            FileType::StaticMesh => StaticMeshHeader::VERSION as u32,
+        }
+    }
+}
