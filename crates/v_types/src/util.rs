@@ -58,6 +58,18 @@ pub fn read_bytes<const N: usize>(buf: &[u8], offset: usize) -> [u8; N] {
         .unwrap()
 }
 
+pub fn try_read_bytes<const N: usize>(buf: &[u8], offset: usize) -> Result<[u8; N], VolitionError> {
+    if buf.len() < N {
+        Err(VolitionError::BufferTooSmall {
+            for_what: "try_read_bytes()",
+            need: N,
+            avail: buf.len(),
+        })
+    } else {
+        Ok(read_bytes(buf, offset))
+    }
+}
+
 pub fn read_cstr(buf: &[u8], offset: usize) -> Result<&str, VolitionError> {
     let buf = buf
         .get(offset..)

@@ -1,10 +1,11 @@
 [workspace]
 resolver = "2"
 members = [
-  "crates/v_commands",
-  "crates/v_modelview",
-  "crates/v_packer",
-  "crates/v_types",
+    "crates/v_chunk_assembler",
+    "crates/v_commands",
+    "crates/v_modelview",
+    "crates/v_packer",
+    "crates/v_types",
 ]
 
 [workspace.package]

@@ -7,6 +7,8 @@
  */
 
 mod aabb;
+mod chunk;
+mod light;
 mod material;
 mod mesh;
 mod packfile;
@@ -15,6 +17,8 @@ mod static_mesh;
 mod vector;
 
 pub use aabb::*;
+pub use chunk::*;
+pub use light::*;
 pub use material::*;
 pub use mesh::*;
 pub use packfile::*;
@@ -41,7 +45,7 @@ impl FileType {
     pub fn version(&self) -> u32 {
         match self {
             FileType::Chunk => ChunkHeader::VERSION,
-            FileType::Packfile => Packfile::VERSION as u32,
+            FileType::Packfile => Packfile::VERSION,
             FileType::StaticMesh => StaticMeshHeader::VERSION as u32,
         }
     }
