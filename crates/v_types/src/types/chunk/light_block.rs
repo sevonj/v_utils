@@ -18,7 +18,7 @@ pub struct LightBlock {
     pub lights: Vec<LightAssembled>,
     // Lights with their origin changed are still toggled when looking at the original position, so
     // the unknowns probably contain culling AABBs.
-    /// Clearing this crashes the game if other unknowns aren't also cleared.
+    /// Clearing this crashes the game if other unknowns aren't also cleared. Unknown3 probably indexes this.
     #[serde_as(as = "Vec<[_; 48]>")] // lazy ass tempfix for making the array work with serde
     pub unknown2: Vec<[u8; 48]>,
     /// Can be cleared without crashing the game. Makes lights disappear.
@@ -144,14 +144,6 @@ impl LightBlock {
         })
     }
 
-    /// Serializes to the on-disk lights block format.
-    ///
-    /// Mirrors the game's load order (`chunk_block01_lights_load`): per-light
-    /// f32 arrays are written only when `num_light_unkfloats` is positive,
-    /// per-light u16 arrays carry `num_light_unkshorts.unsigned_abs()`
-    /// entries, and every section after the names is padded to 16 bytes.
-    /// The two pointer slots of the sub30 header are written as zero; the
-    /// game replaces them with in-memory pointers at load time.
     pub fn to_le_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
 
