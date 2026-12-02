@@ -7,6 +7,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+use crate::VolitionError;
+use crate::util::*;
+use serde::{Deserialize, Serialize};
 use std::ops::Add;
 use std::ops::AddAssign;
 use std::ops::Div;
@@ -16,12 +19,9 @@ use std::ops::MulAssign;
 use std::ops::Sub;
 use std::ops::SubAssign;
 
-use crate::VolitionError;
-use crate::util::*;
-
 /// 1:1 from disk
 /// 3D float vector
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[repr(C)]
 pub struct Vector {
     pub x: f32,

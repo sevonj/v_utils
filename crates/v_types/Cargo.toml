@@ -8,3 +8,8 @@ repository.workspace = true
 [features]
 # For CI tests. For obvious reasons, we can't include game data in the repo.
 no_gamedata = []
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_with = "3.25.0"
+toml = "1.2.3"

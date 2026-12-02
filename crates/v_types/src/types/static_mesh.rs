@@ -65,8 +65,7 @@ impl StaticMesh {
         let mut texture_names = Vec::with_capacity(num_textures);
         for _ in 0..num_textures {
             let name = read_cstr(buf, *data_offset)?;
-            *data_offset += name.len();
-            *data_offset += 1; // nullterm
+            *data_offset += name.len() + 1;
             texture_names.push(name.to_string());
         }
 

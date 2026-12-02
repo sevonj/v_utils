@@ -9,7 +9,9 @@ Miscellaneous SR2 tools.
   Limited support for smesh and cmesh.
 - **Packer**  
   CLI Packfile tool
-
+- **Chunk Assembler**  
+  CLI Chunk tool. Breaks chunk blocks into separate files (static geometry, lights, etc)  
+  and also puts them back together
 
 ## Developers
 

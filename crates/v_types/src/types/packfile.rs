@@ -15,7 +15,7 @@ use crate::util::*;
 #[repr(C)]
 pub struct Packfile {
     pub magic: i32,
-    pub version: i32,
+    pub version: u32,
     /// Unused. filename/pathname/pad probably, 65/256/3 bytes
     packfile_name_bufs: [u8; 324],
     pub flags: i32,
@@ -70,7 +70,7 @@ impl Default for Packfile {
 
 impl Packfile {
     pub const SIGNATURE: i32 = 0x51890ACE;
-    pub const VERSION: i32 = 4;
+    pub const VERSION: u32 = 4;
     /// "The header is actually different pieces aligned to 2048 bytes for historical cd drive reasons..."
     pub const SECTOR_SIZE: usize = 0x800;
 
@@ -121,12 +121,9 @@ impl Packfile {
             return Err(VolitionError::InvalidSignature(FileType::Packfile, magic));
         }
 
-        let version = read_i32_le(buf, 0x4);
+        let version = read_u32_le(buf, 0x4);
         if version != Self::VERSION {
-            return Err(VolitionError::UnknownVersion(
-                FileType::Packfile,
-                version as u32,
-            ));
+            return Err(VolitionError::UnknownVersion(FileType::Packfile, version));
         }
 
         let len_compressed = read_i32_le(buf, 0x16c);
