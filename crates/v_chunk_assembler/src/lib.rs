@@ -53,8 +53,8 @@ pub struct ChunkPiecesManifest {
 }
 
 pub fn break_chunk(chunk: &Chunk, out_dir: &Path) -> Result<(), VolitionError> {
-    let _ = std::fs::remove_dir_all(&out_dir);
-    std::fs::create_dir_all(&out_dir)?;
+    let _ = std::fs::remove_dir_all(out_dir);
+    std::fs::create_dir_all(out_dir)?;
     let mut manifest = ChunkPiecesManifest::default();
 
     std::fs::write(out_dir.join("header.bin"), chunk.header.to_le_bytes())?;
