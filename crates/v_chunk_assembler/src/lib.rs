@@ -69,6 +69,10 @@ pub fn break_chunk(chunk: &Chunk, out_dir: &Path) -> Result<(), VolitionError> {
         std::fs::write(out_dir.join("lights.toml"), toml)?;
         manifest.lights = Some("lights.toml".to_string());
     }
+    if let Some(block) = &chunk.player_starts {
+        std::fs::write(out_dir.join("player_starts.bin"), block)?;
+        manifest.player_starts = Some("player_starts.bin".to_string());
+    }
     if let Some(block) = &chunk.block_04 {
         std::fs::write(out_dir.join("block_04.bin"), block)?;
         manifest.block_04 = Some("block_04.bin".to_string());
