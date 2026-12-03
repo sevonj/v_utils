@@ -6,24 +6,32 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+use crate::Light;
+use crate::LightAssembled;
+use crate::Vector;
 use crate::VolitionError;
 use crate::util::*;
-use crate::{Light, LightAssembled};
 use serde::{Deserialize, Serialize};
-use serde_with::serde_as;
 
-#[serde_as]
+/// They look like bounding boxes, but the relationship is unclear.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LightCullRegion {
+    pub bounds_min: Vector,
+    pub unknown_0x0c: u32,
+    pub bounds_max: Vector,
+    pub unknown_0x1c: u32,
+    pub unused_0x20: u32,
+    pub unused_0x24: u32,
+    pub unknown_0x28: u32,
+    pub unknown_0x2c: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LightBlock {
     pub lights: Vec<LightAssembled>,
-    // Lights with their origin changed are still toggled when looking at the original position, so
-    // the unknowns probably contain culling AABBs.
-    /// Clearing this crashes the game if other unknowns aren't also cleared. Unknown3 probably indexes this.
-    #[serde_as(as = "Vec<[_; 48]>")] // lazy ass tempfix for making the array work with serde
-    pub unknown2: Vec<[u8; 48]>,
-    /// Can be cleared without crashing the game. Makes lights disappear.
-    pub unknown3: Vec<u16>,
-    /// Can be cleared without crashing the game.
+    pub cull_regions: Vec<LightCullRegion>,
+    pub cull_indices_probably: Vec<u16>,
+    /// Light indices? for unknown purpose
     pub unknowns: Vec<u16>,
 }
 
@@ -83,38 +91,51 @@ impl LightBlock {
 
         align(data_offset, 16);
 
-        let num_unknown2 = read_u32_le(buf, *data_offset);
+        let num_regions = read_u32_le(buf, *data_offset);
         *data_offset += 4;
-        let ptr_unknown2 = read_i32_le(buf, *data_offset);
-        if ![0, -1].contains(&ptr_unknown2) {
-            return Err(VolitionError::ExpectedExactValue {
-                field: "chunk light block ptr_unknown2",
-                expected: -1,
-                got: ptr_unknown2,
-            });
-        }
-        *data_offset += 4;
-        let num_unknown3 = read_u32_le(buf, *data_offset);
-        *data_offset += 4;
-        let ptr_unknown3 = read_i32_le(buf, *data_offset);
-        if ![0, -1].contains(&ptr_unknown3) {
-            return Err(VolitionError::ExpectedExactValue {
-                field: "chunk light block ptr_unknown3",
-                expected: -1,
-                got: ptr_unknown3,
-            });
-        }
-        *data_offset += 4;
-        let mut unknown2 = Vec::with_capacity(num_unknown2 as usize);
 
-        for _ in 0..num_unknown2 {
-            unknown2.push(try_read_bytes::<48>(buf, *data_offset)?);
+        let unused1 = read_i32_le(buf, *data_offset);
+        *data_offset += 4;
+        if unused1 != 0 {
+            return Err(VolitionError::ExpectedExactValue {
+                field: "chunk light block unused1",
+                expected: 0,
+                got: unused1,
+            });
+        }
+
+        let num_indices = read_u32_le(buf, *data_offset);
+        *data_offset += 4;
+
+        let unused2 = read_i32_le(buf, *data_offset);
+        *data_offset += 4;
+        if unused2 != 0 {
+            return Err(VolitionError::ExpectedExactValue {
+                field: "chunk light block unused2",
+                expected: 0,
+                got: unused2,
+            });
+        }
+
+        let mut cull_regions = Vec::with_capacity(num_regions as usize);
+        for _ in 0..num_regions {
+            let data = try_read_bytes::<48>(buf, *data_offset)?;
             *data_offset += 48;
+            cull_regions.push(LightCullRegion {
+                bounds_min: Vector::from_le_unsized(&data)?,
+                unknown_0x0c: read_u32_le(&data, 0xc),
+                bounds_max: Vector::from_le_unsized(&data[0x10..])?,
+                unknown_0x1c: read_u32_le(&data, 0x1c),
+                unused_0x20: read_u32_le(&data, 0x20),
+                unused_0x24: read_u32_le(&data, 0x24),
+                unknown_0x28: read_u32_le(&data, 0x28),
+                unknown_0x2c: read_u32_le(&data, 0x2c),
+            });
         }
 
-        let mut unknown3 = Vec::with_capacity(num_unknown3 as usize);
-        for _ in 0..num_unknown3 {
-            unknown3.push(read_u16_le(buf, *data_offset));
+        let mut cull_indices_probably = Vec::with_capacity(num_indices as usize);
+        for _ in 0..num_indices {
+            cull_indices_probably.push(read_u16_le(buf, *data_offset));
             *data_offset += 2;
         }
 
@@ -138,8 +159,8 @@ impl LightBlock {
 
         Ok(Self {
             lights,
-            unknown2,
-            unknown3,
+            cull_regions,
+            cull_indices_probably,
             unknowns,
         })
     }
@@ -183,16 +204,23 @@ impl LightBlock {
             out.push(0);
         }
 
-        out.extend_from_slice(&(self.unknown2.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(self.cull_regions.len() as u32).to_le_bytes());
         out.extend_from_slice(&0_u32.to_le_bytes());
-        out.extend_from_slice(&(self.unknown3.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(self.cull_indices_probably.len() as u32).to_le_bytes());
         out.extend_from_slice(&0_u32.to_le_bytes());
 
-        for record in &self.unknown2 {
-            out.extend_from_slice(record);
+        for region in &self.cull_regions {
+            out.extend_from_slice(&region.bounds_min.to_le_bytes());
+            out.extend_from_slice(&region.unknown_0x0c.to_le_bytes());
+            out.extend_from_slice(&region.bounds_max.to_le_bytes());
+            out.extend_from_slice(&region.unknown_0x1c.to_le_bytes());
+            out.extend_from_slice(&region.unused_0x20.to_le_bytes());
+            out.extend_from_slice(&region.unused_0x24.to_le_bytes());
+            out.extend_from_slice(&region.unknown_0x28.to_le_bytes());
+            out.extend_from_slice(&region.unknown_0x2c.to_le_bytes());
         }
 
-        for value in &self.unknown3 {
+        for value in &self.cull_indices_probably {
             out.extend_from_slice(&value.to_le_bytes());
         }
 
