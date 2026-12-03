@@ -45,6 +45,7 @@ pub struct Chunk {
     pub block_18: Option<Vec<u8>>,
     pub block_1a: Option<Vec<u8>>,
     pub block_1b: Option<Vec<u8>>,
+    pub block_1c: Option<Vec<u8>>,
     pub block_1e: Option<Vec<u8>>,
     pub block_1f: Option<Vec<u8>>,
     pub block_20: Option<Vec<u8>>,
@@ -108,6 +109,7 @@ impl Chunk {
         let mut block_18 = None;
         let mut block_1a = None;
         let mut block_1b = None;
+        let mut block_1c = None;
         let mut block_1e = None;
         let mut block_1f = None;
         let mut block_20 = None;
@@ -166,6 +168,7 @@ impl Chunk {
                 0x18 => block_18 = Some(raw.to_vec()),
                 0x1a => block_1a = Some(raw.to_vec()),
                 0x1b => block_1b = Some(raw.to_vec()),
+                0x1c => block_1c = Some(raw.to_vec()),
                 0x1e => block_1e = Some(raw.to_vec()),
                 0x1f => block_1f = Some(raw.to_vec()),
                 0x20 => block_20 = Some(raw.to_vec()),
@@ -212,6 +215,7 @@ impl Chunk {
             block_18,
             block_1a,
             block_1b,
+            block_1c,
             block_1e,
             block_1f,
             block_20,
@@ -224,13 +228,6 @@ impl Chunk {
         })
     }
 
-    /// Serializes to the on-disk chunk format: header, then the present blocks
-    /// in ascending block type order with each block offset aligned to 16
-    /// bytes, then the block directory. Directory entries end up sorted by
-    /// block type, matching the original files.
-    ///
-    /// `header.num_blocks` is written as the number of present blocks rather
-    /// than the value stored in `self.header`.
     pub fn to_le_bytes(&self) -> Vec<u8> {
         let optional = [
             (0x01, &self.lights),
@@ -584,6 +581,7 @@ mod tests {
             block_18: None,
             block_1a: None,
             block_1b: None,
+            block_1c: None,
             block_1e: None,
             block_1f: None,
             block_20: None,

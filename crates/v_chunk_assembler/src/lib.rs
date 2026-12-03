@@ -8,9 +8,11 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use v_types::Chunk;
 use v_types::ChunkHeader;
+use v_types::LightBlock;
+use v_types::LightBlockRearranged;
 use v_types::VolitionError;
-use v_types::{Chunk, LightBlock};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ChunkPiecesManifest {
@@ -41,6 +43,7 @@ pub struct ChunkPiecesManifest {
     pub block_18: Option<String>,
     pub block_1a: Option<String>,
     pub block_1b: Option<String>,
+    pub block_1c: Option<String>,
     pub block_1e: Option<String>,
     pub block_1f: Option<String>,
     pub block_20: Option<String>,
@@ -65,7 +68,8 @@ pub fn break_chunk(chunk: &Chunk, out_dir: &Path) -> Result<(), VolitionError> {
 
     if let Some(block) = &chunk.lights {
         let lights = LightBlock::from_data(block, &mut 0)?;
-        let toml = toml::to_string(&lights).unwrap();
+        let handeditable = LightBlockRearranged::from(&lights);
+        let toml = toml::to_string(&handeditable).unwrap();
         std::fs::write(out_dir.join("lights.toml"), toml)?;
         manifest.lights = Some("lights.toml".to_string());
     }
@@ -163,6 +167,10 @@ pub fn break_chunk(chunk: &Chunk, out_dir: &Path) -> Result<(), VolitionError> {
         std::fs::write(out_dir.join("block_1b.bin"), block)?;
         manifest.block_1b = Some("block_1b.bin".to_string());
     }
+    if let Some(block) = &chunk.block_1c {
+        std::fs::write(out_dir.join("block_1c.bin"), block)?;
+        manifest.block_1e = Some("block_1c.bin".to_string());
+    }
     if let Some(block) = &chunk.block_1e {
         std::fs::write(out_dir.join("block_1e.bin"), block)?;
         manifest.block_1e = Some("block_1e.bin".to_string());
@@ -246,6 +254,7 @@ pub fn assemble_chunk(
     let mut block_18 = None;
     let mut block_1a = None;
     let mut block_1b = None;
+    let mut block_1c = None;
     let mut block_1e = None;
     let mut block_1f = None;
     let mut block_20 = None;
@@ -270,14 +279,6 @@ pub fn assemble_chunk(
         }
         static_geom = std::fs::read(static_geom_path)?;
     }
-    {
-        let mckh_path = input_dir.join(&manifest.mckh);
-        if verbose {
-            println!("Reading mckh from {mckh_path:?}");
-        }
-        mckh = std::fs::read(mckh_path)?;
-    }
-
     if let Some(filename) = &manifest.lights {
         num_blocks += 1;
         let path = input_dir.join(filename);
@@ -285,7 +286,9 @@ pub fn assemble_chunk(
             println!("Reading lights from {path:?}");
         }
         let toml = std::fs::read_to_string(path)?;
-        lights = Some(toml::from_str::<LightBlock>(&toml).unwrap().to_le_bytes());
+        let handeditable = toml::from_str::<LightBlockRearranged>(&toml).unwrap();
+        let block: LightBlock = handeditable.into();
+        lights = Some(block.to_le_bytes());
     }
     if let Some(filename) = &manifest.player_starts {
         num_blocks += 1;
@@ -302,6 +305,13 @@ pub fn assemble_chunk(
             println!("Reading block 04 from {path:?}");
         }
         block_04 = Some(std::fs::read(path)?)
+    }
+    {
+        let mckh_path = input_dir.join(&manifest.mckh);
+        if verbose {
+            println!("Reading mckh from {mckh_path:?}");
+        }
+        mckh = std::fs::read(mckh_path)?;
     }
     if let Some(filename) = &manifest.block_06 {
         num_blocks += 1;
@@ -471,6 +481,14 @@ pub fn assemble_chunk(
         }
         block_1b = Some(std::fs::read(path)?)
     }
+    if let Some(filename) = &manifest.block_1c {
+        num_blocks += 1;
+        let path = input_dir.join(filename);
+        if verbose {
+            println!("Reading block 1c from {path:?}");
+        }
+        block_1c = Some(std::fs::read(path)?)
+    }
     if let Some(filename) = &manifest.block_1e {
         num_blocks += 1;
         let path = input_dir.join(filename);
@@ -572,6 +590,7 @@ pub fn assemble_chunk(
         block_18,
         block_1a,
         block_1b,
+        block_1c,
         block_1e,
         block_1f,
         block_20,

@@ -21,7 +21,7 @@ use std::ops::SubAssign;
 
 /// 1:1 from disk
 /// 3D float vector
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[repr(C)]
 pub struct Vector {
     pub x: f32,
@@ -30,6 +30,27 @@ pub struct Vector {
 }
 
 impl Vector {
+    pub const MAX: Self = Self {
+        x: f32::MAX,
+        y: f32::MAX,
+        z: f32::MAX,
+    };
+    pub const MIN: Self = Self {
+        x: f32::MIN,
+        y: f32::MIN,
+        z: f32::MIN,
+    };
+    pub const ONE: Self = Self {
+        x: 1.0,
+        y: 1.0,
+        z: 1.0,
+    };
+    pub const ZERO: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    };
+
     pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
         check_fits_buf::<Self>(buf)?;
         Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())

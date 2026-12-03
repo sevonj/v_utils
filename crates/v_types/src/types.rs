@@ -9,6 +9,7 @@
 mod aabb;
 mod chunk;
 mod light;
+mod light_cull_tree;
 mod material;
 mod mesh;
 mod packfile;
@@ -19,6 +20,7 @@ mod vector;
 pub use aabb::*;
 pub use chunk::*;
 pub use light::*;
+pub use light_cull_tree::*;
 pub use material::*;
 pub use mesh::*;
 pub use packfile::*;
