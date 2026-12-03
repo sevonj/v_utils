@@ -20,49 +20,49 @@ pub struct LightAssembled {
     pub flag_0x8: bool,
     /// Fading works with parented lights, but is kinda pointless since the parent being invisible
     /// will also hide it.
-    pub enable_fade: bool,
-    pub daytime_disable: bool,
+    pub fade_enabled: bool,
+    pub disable_at_daytime: bool,
     /// 95% of these lights don't have a parent.
     pub flag_0x40: bool,
     /// disables light?
     pub flag_0x80: bool,
-    pub lights_world: bool,
-    pub lights_chars: bool,
-    pub world_casts_shadows: bool,
-    pub chars_cast_shadows: bool,
-    /// Only 9 sample lights??
+    pub light_world: bool,
+    pub light_characters: bool,
+    pub cast_world_shadows: bool,
+    pub cast_character_shadows: bool,
+    /// Only in 9 sample lights??
     pub flag_0x2000: bool,
     pub flag_0x8000: bool,
-    pub spotlight: bool,
+    pub is_spotlight: bool,
 
     pub color: Vector,
     pub unk_0x14: f32,
     pub unk_0x18: u32,
     pub unk_0x1c: u32,
-    /// Animated brightness keyframes. Make your lights flicker! Appears to be clamped to 0.0..=1.0
-    pub anim_frame_values: Vec<f32>,
+    /// Animated brightness. Make your lights flicker!
+    pub brightness_keyframes: Vec<f32>,
     pub unkshorts: Vec<u16>,
     /// Sometimes count is negative, treated as absolute value. Wtf is this bullshit?
     pub num_unkshorts_neg: bool,
     pub unk_0x30: f32,
     pub unk_0x34: f32,
     pub unk_0x38: f32,
-    pub origin: Vector,
-    /// Rotation matrix, but scaling seems to do nothing.
+    pub position: Vector,
+    /// Rotation matrix, scaling seems to do nothing.
     pub rotation: [f32; 9],
-    /// Spotlight cone half-angle in radians.
-    pub spot_cone_angle_inner: f32,
-    /// Spotlight cone half-angle in radians.
-    pub spot_cone_angle_outer: f32,
-    pub radius_inner: f32,
-    pub radius_outer: f32,
-    /// Enabled by `flag_enable_fade`
+    /// Spotlight cone shape. In radians.
+    pub inner_cone_half_angle: f32,
+    /// Spotlight cone shape. In radians.
+    pub outer_cone_half_angle: f32,
+    pub inner_radius: f32,
+    pub outer_radius: f32,
+    /// Enabled by `fade_enabled`
     pub fade_distance: f32,
     pub parent_object_idx: i32,
     pub unk_0x88: f32,
     /// Correlates with `flag_0x80`
     pub unk_0x8c: i32,
-    /// Values 1..=3, only nonzero with daytime_disable.
+    /// Values 1..=3, only nonzero with `disable_at_daytime`.
     pub unk_0x90: i32,
 }
 
@@ -72,11 +72,11 @@ impl LightAssembled {
         if self.flag_0x8 {
             flags |= Light::FLAG_0X8;
         }
-        if self.enable_fade {
-            flags |= Light::FLAG_ENABLE_FADE;
+        if self.fade_enabled {
+            flags |= Light::FLAG_FADE_ENABLED;
         }
-        if self.daytime_disable {
-            flags |= Light::FLAG_DAYTIME_DISABLE;
+        if self.disable_at_daytime {
+            flags |= Light::FLAG_DISABLE_AT_DAYTIME;
         }
         if self.flag_0x40 {
             flags |= Light::FLAG_0X40;
@@ -84,17 +84,17 @@ impl LightAssembled {
         if self.flag_0x80 {
             flags |= Light::FLAG_0X80;
         }
-        if self.lights_world {
-            flags |= Light::FLAG_LIGHTS_WORLD;
+        if self.light_world {
+            flags |= Light::FLAG_LIGHT_WORLD;
         }
-        if self.lights_chars {
-            flags |= Light::FLAG_LIGHTS_CHARS;
+        if self.light_characters {
+            flags |= Light::FLAG_LIGHT_CHARACTERS;
         }
-        if self.world_casts_shadows {
-            flags |= Light::FLAG_WORLD_CASTS_SHADOWS;
+        if self.cast_world_shadows {
+            flags |= Light::FLAG_CAST_WORLD_SHADOWS;
         }
-        if self.chars_cast_shadows {
-            flags |= Light::FLAG_CHARS_CAST_SHADOWS;
+        if self.cast_character_shadows {
+            flags |= Light::FLAG_CAST_CHARACTER_SHADOWS;
         }
         if self.flag_0x2000 {
             flags |= Light::FLAG_0X2000;
@@ -102,8 +102,8 @@ impl LightAssembled {
         if self.flag_0x8000 {
             flags |= Light::FLAG_0X8000;
         }
-        if self.spotlight {
-            flags |= Light::FLAG_SPOTLIGHT;
+        if self.is_spotlight {
+            flags |= Light::FLAG_IS_SPOTLIGHT;
         }
         flags
     }
@@ -111,39 +111,39 @@ impl LightAssembled {
     pub fn new(
         light: &Light,
         name: String,
-        anim_frame_values: Vec<f32>,
+        brightness_keyframes: Vec<f32>,
         unkshorts: Vec<u16>,
     ) -> Self {
         Self {
             name,
             flag_0x8: light.flags & Light::FLAG_0X8 != 0,
-            enable_fade: light.flags & Light::FLAG_ENABLE_FADE != 0,
-            daytime_disable: light.flags & Light::FLAG_DAYTIME_DISABLE != 0,
+            fade_enabled: light.flags & Light::FLAG_FADE_ENABLED != 0,
+            disable_at_daytime: light.flags & Light::FLAG_DISABLE_AT_DAYTIME != 0,
             flag_0x40: light.flags & Light::FLAG_0X40 != 0,
             flag_0x80: light.flags & Light::FLAG_0X80 != 0,
-            lights_world: light.flags & Light::FLAG_LIGHTS_WORLD != 0,
-            lights_chars: light.flags & Light::FLAG_LIGHTS_CHARS != 0,
-            world_casts_shadows: light.flags & Light::FLAG_WORLD_CASTS_SHADOWS != 0,
-            chars_cast_shadows: light.flags & Light::FLAG_CHARS_CAST_SHADOWS != 0,
+            light_world: light.flags & Light::FLAG_LIGHT_WORLD != 0,
+            light_characters: light.flags & Light::FLAG_LIGHT_CHARACTERS != 0,
+            cast_world_shadows: light.flags & Light::FLAG_CAST_WORLD_SHADOWS != 0,
+            cast_character_shadows: light.flags & Light::FLAG_CAST_CHARACTER_SHADOWS != 0,
             flag_0x2000: light.flags & Light::FLAG_0X2000 != 0,
             flag_0x8000: light.flags & Light::FLAG_0X8000 != 0,
-            spotlight: light.flags & Light::FLAG_SPOTLIGHT != 0,
+            is_spotlight: light.flags & Light::FLAG_IS_SPOTLIGHT != 0,
             color: light.color,
             unk_0x14: light.unk_0x14,
             unk_0x18: light.unk_0x18,
             unk_0x1c: light.unk_0x1c,
-            anim_frame_values,
+            brightness_keyframes,
             unkshorts,
-            num_unkshorts_neg: light.num_light_unkshorts < 0,
+            num_unkshorts_neg: light.num_unkshorts < 0,
             unk_0x30: light.unk_0x30,
             unk_0x34: light.unk_0x34,
             unk_0x38: light.unk_0x38,
-            origin: light.origin,
+            position: light.position,
             rotation: light.rotation,
-            spot_cone_angle_inner: light.spot_cone_angle_inner,
-            spot_cone_angle_outer: light.spot_cone_angle_outer,
-            radius_inner: light.radius_inner,
-            radius_outer: light.radius_outer,
+            inner_cone_half_angle: light.inner_cone_half_angle,
+            outer_cone_half_angle: light.outer_cone_half_angle,
+            inner_radius: light.inner_radius,
+            outer_radius: light.outer_radius,
             fade_distance: light.fade_distance,
             parent_object_idx: light.parent_object_idx,
             unk_0x88: light.unk_0x88,
@@ -160,9 +160,9 @@ impl LightAssembled {
             unk_0x14: self.unk_0x14,
             unk_0x18: self.unk_0x18,
             unk_0x1c: self.unk_0x1c,
-            num_anim_frames: self.anim_frame_values.len() as u32,
+            num_brightness_keyframes: self.brightness_keyframes.len() as u32,
             ptr_0x24: -1,
-            num_light_unkshorts: if self.num_unkshorts_neg {
+            num_unkshorts: if self.num_unkshorts_neg {
                 -(self.unkshorts.len() as i32)
             } else {
                 self.unkshorts.len() as i32
@@ -171,12 +171,12 @@ impl LightAssembled {
             unk_0x30: self.unk_0x30,
             unk_0x34: self.unk_0x34,
             unk_0x38: self.unk_0x38,
-            origin: self.origin,
+            position: self.position,
             rotation: self.rotation,
-            spot_cone_angle_inner: self.spot_cone_angle_inner,
-            spot_cone_angle_outer: self.spot_cone_angle_outer,
-            radius_inner: self.radius_inner,
-            radius_outer: self.radius_outer,
+            inner_cone_half_angle: self.inner_cone_half_angle,
+            outer_cone_half_angle: self.outer_cone_half_angle,
+            inner_radius: self.inner_radius,
+            outer_radius: self.outer_radius,
             fade_distance: self.fade_distance,
             ptr_0x80: -1,
             parent_object_idx: self.parent_object_idx,
@@ -198,22 +198,22 @@ pub struct Light {
     pub unk_0x18: u32,
     pub unk_0x1c: u32,
     /// Animated brightness
-    pub num_anim_frames: u32,
+    pub num_brightness_keyframes: u32,
     /// Always -1
     pub ptr_0x24: i32,
     /// Sometimes count is negative, treated as absolute value. Wtf is this bullshit?
-    pub num_light_unkshorts: i32,
+    pub num_unkshorts: i32,
     /// Always -1
     pub ptr_0x2c: i32,
     pub unk_0x30: f32,
     pub unk_0x34: f32,
     pub unk_0x38: f32,
-    pub origin: Vector,
+    pub position: Vector,
     pub rotation: [f32; 9],
-    pub spot_cone_angle_inner: f32,
-    pub spot_cone_angle_outer: f32,
-    pub radius_inner: f32,
-    pub radius_outer: f32,
+    pub inner_cone_half_angle: f32,
+    pub outer_cone_half_angle: f32,
+    pub inner_radius: f32,
+    pub outer_radius: f32,
     pub fade_distance: f32,
     /// Always -1
     pub ptr_0x80: i32,
@@ -225,17 +225,17 @@ pub struct Light {
 
 impl Light {
     pub const FLAG_0X8: i32 = 0x8;
-    pub const FLAG_ENABLE_FADE: i32 = 0x10;
-    pub const FLAG_DAYTIME_DISABLE: i32 = 0x20;
+    pub const FLAG_FADE_ENABLED: i32 = 0x10;
+    pub const FLAG_DISABLE_AT_DAYTIME: i32 = 0x20;
     pub const FLAG_0X40: i32 = 0x40;
     pub const FLAG_0X80: i32 = 0x80;
-    pub const FLAG_LIGHTS_WORLD: i32 = 0x100;
-    pub const FLAG_LIGHTS_CHARS: i32 = 0x200;
-    pub const FLAG_WORLD_CASTS_SHADOWS: i32 = 0x400;
-    pub const FLAG_CHARS_CAST_SHADOWS: i32 = 0x800;
+    pub const FLAG_LIGHT_WORLD: i32 = 0x100;
+    pub const FLAG_LIGHT_CHARACTERS: i32 = 0x200;
+    pub const FLAG_CAST_WORLD_SHADOWS: i32 = 0x400;
+    pub const FLAG_CAST_CHARACTER_SHADOWS: i32 = 0x800;
     pub const FLAG_0X2000: i32 = 0x2000;
     pub const FLAG_0X8000: i32 = 0x8000;
-    pub const FLAG_SPOTLIGHT: i32 = 0x20000;
+    pub const FLAG_IS_SPOTLIGHT: i32 = 0x20000;
 
     pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
         check_fits_buf::<Self>(buf)?;
@@ -243,6 +243,14 @@ impl Light {
     }
 
     pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
+        let flags = read_i32_le(buf, 0x00);
+        if flags & !0x2_AFF8 != 0 {
+            return Err(VolitionError::ExpectedExactValue {
+                field: "Light::flags contains unknown bits",
+                expected: 0,
+                got: flags,
+            });
+        }
         let unk_0x04 = read_i32_le(buf, 0x04);
         if unk_0x04 != 0 {
             return Err(VolitionError::ExpectedExactValue {
@@ -277,20 +285,20 @@ impl Light {
         }
 
         Ok(Self {
-            flags: read_i32_le(buf, 0x00),
+            flags,
             unk_0x04,
             color: Vector::from_le_unsized(&buf[0x08..])?,
             unk_0x14: read_f32_le(buf, 0x14),
             unk_0x18: read_u32_le(buf, 0x18),
             unk_0x1c: read_u32_le(buf, 0x1c),
-            num_anim_frames: read_u32_le(buf, 0x20),
+            num_brightness_keyframes: read_u32_le(buf, 0x20),
             ptr_0x24,
-            num_light_unkshorts: read_i32_le(buf, 0x28),
+            num_unkshorts: read_i32_le(buf, 0x28),
             ptr_0x2c,
             unk_0x30: read_f32_le(buf, 0x30),
             unk_0x34: read_f32_le(buf, 0x34),
             unk_0x38: read_f32_le(buf, 0x38),
-            origin: Vector::from_le_unsized(&buf[0x3c..])?,
+            position: Vector::from_le_unsized(&buf[0x3c..])?,
             rotation: [
                 read_f32_le(buf, 0x48),
                 read_f32_le(buf, 0x4c),
@@ -302,10 +310,10 @@ impl Light {
                 read_f32_le(buf, 0x64),
                 read_f32_le(buf, 0x68),
             ],
-            spot_cone_angle_inner: read_f32_le(buf, 0x6c),
-            spot_cone_angle_outer: read_f32_le(buf, 0x70),
-            radius_inner: read_f32_le(buf, 0x74),
-            radius_outer: read_f32_le(buf, 0x78),
+            inner_cone_half_angle: read_f32_le(buf, 0x6c),
+            outer_cone_half_angle: read_f32_le(buf, 0x70),
+            inner_radius: read_f32_le(buf, 0x74),
+            outer_radius: read_f32_le(buf, 0x78),
             fade_distance: read_f32_le(buf, 0x7c),
             ptr_0x80,
             parent_object_idx: read_i32_le(buf, 0x84),
@@ -323,14 +331,14 @@ impl Light {
         bytes[0x14..0x18].copy_from_slice(&self.unk_0x14.to_le_bytes());
         bytes[0x18..0x1c].copy_from_slice(&self.unk_0x18.to_le_bytes());
         bytes[0x1c..0x20].copy_from_slice(&self.unk_0x1c.to_le_bytes());
-        bytes[0x20..0x24].copy_from_slice(&self.num_anim_frames.to_le_bytes());
+        bytes[0x20..0x24].copy_from_slice(&self.num_brightness_keyframes.to_le_bytes());
         bytes[0x24..0x28].copy_from_slice(&self.ptr_0x24.to_le_bytes());
-        bytes[0x28..0x2c].copy_from_slice(&self.num_light_unkshorts.to_le_bytes());
+        bytes[0x28..0x2c].copy_from_slice(&self.num_unkshorts.to_le_bytes());
         bytes[0x2c..0x30].copy_from_slice(&self.ptr_0x2c.to_le_bytes());
         bytes[0x30..0x34].copy_from_slice(&self.unk_0x30.to_le_bytes());
         bytes[0x34..0x38].copy_from_slice(&self.unk_0x34.to_le_bytes());
         bytes[0x38..0x3c].copy_from_slice(&self.unk_0x38.to_le_bytes());
-        bytes[0x3c..0x48].copy_from_slice(&self.origin.to_le_bytes());
+        bytes[0x3c..0x48].copy_from_slice(&self.position.to_le_bytes());
         bytes[0x48..0x4c].copy_from_slice(&self.rotation[0].to_le_bytes());
         bytes[0x4c..0x50].copy_from_slice(&self.rotation[1].to_le_bytes());
         bytes[0x50..0x54].copy_from_slice(&self.rotation[2].to_le_bytes());
@@ -340,10 +348,10 @@ impl Light {
         bytes[0x60..0x64].copy_from_slice(&self.rotation[6].to_le_bytes());
         bytes[0x64..0x68].copy_from_slice(&self.rotation[7].to_le_bytes());
         bytes[0x68..0x6c].copy_from_slice(&self.rotation[8].to_le_bytes());
-        bytes[0x6c..0x70].copy_from_slice(&self.spot_cone_angle_inner.to_le_bytes());
-        bytes[0x70..0x74].copy_from_slice(&self.spot_cone_angle_outer.to_le_bytes());
-        bytes[0x74..0x78].copy_from_slice(&self.radius_inner.to_le_bytes());
-        bytes[0x78..0x7c].copy_from_slice(&self.radius_outer.to_le_bytes());
+        bytes[0x6c..0x70].copy_from_slice(&self.inner_cone_half_angle.to_le_bytes());
+        bytes[0x70..0x74].copy_from_slice(&self.outer_cone_half_angle.to_le_bytes());
+        bytes[0x74..0x78].copy_from_slice(&self.inner_radius.to_le_bytes());
+        bytes[0x78..0x7c].copy_from_slice(&self.outer_radius.to_le_bytes());
         bytes[0x7c..0x80].copy_from_slice(&self.fade_distance.to_le_bytes());
         bytes[0x80..0x84].copy_from_slice(&self.ptr_0x80.to_le_bytes());
         bytes[0x84..0x88].copy_from_slice(&self.parent_object_idx.to_le_bytes());

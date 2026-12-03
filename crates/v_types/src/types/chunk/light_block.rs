@@ -59,8 +59,8 @@ impl LightBlock {
         let mut lights_unkfloats = Vec::with_capacity(num_lights as usize);
         for light in &lights_raw {
             let mut unkfloats = Vec::new();
-            if light.num_anim_frames > 0 {
-                for _ in 0..light.num_anim_frames {
+            if light.num_brightness_keyframes > 0 {
+                for _ in 0..light.num_brightness_keyframes {
                     unkfloats.push(read_f32_le(buf, *data_offset));
                     *data_offset += 4;
                 }
@@ -72,7 +72,7 @@ impl LightBlock {
 
         let mut lights_unkshorts = Vec::with_capacity(num_lights as usize);
         for light in &lights_raw {
-            let num_unkshorts = light.num_light_unkshorts.unsigned_abs() as usize;
+            let num_unkshorts = light.num_unkshorts.unsigned_abs() as usize;
             let mut unkshorts = Vec::with_capacity(num_unkshorts);
             for _ in 0..num_unkshorts {
                 unkshorts.push(read_u16_le(buf, *data_offset));
@@ -164,7 +164,7 @@ impl LightBlock {
         }
 
         for light in self.lights.iter() {
-            for value in &light.anim_frame_values {
+            for value in &light.brightness_keyframes {
                 out.extend_from_slice(&value.to_le_bytes());
             }
         }
