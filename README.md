@@ -4,14 +4,25 @@
 
 Miscellaneous SR2 tools.
 
-- **Model Viewer**  
-  Model viewer with miscellaneous utilities.
+## Tools
+
+- **v_modelview**  
+  GUI model viewer with miscellaneous utilities.
   Limited support for smesh and cmesh.
-- **Packer**  
-  CLI Packfile tool
-- **Chunk Assembler**  
-  CLI Chunk tool. Breaks chunk blocks into separate files (static geometry, lights, etc)  
-  and also puts them back together
+- **v_packer**  
+  CLI Packfile extractor/packer. Not as good as what existed before, but it works.
+- **v_chunk_assembler**  
+  CLI. Breaks chunk blocks into separate files (static geometry, lights, etc)  
+  and also puts them back together.
+
+## Libraries
+
+- **v_types**  
+  SR2 data types.
+  Contains 1:1 on-disk structs and also
+  temporary(?) duplicates rearranged for reversing work.
+  The end goal is to build a good types library for modding tools.
+  Every update for now will be some kind of breaking change.
 
 ## Developers
 
