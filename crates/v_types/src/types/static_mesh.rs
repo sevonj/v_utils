@@ -613,107 +613,7 @@ mod tests {
 
     #[cfg(not(feature = "no_gamedata"))]
     #[test]
-    fn test_parse_every_smesh() {
-        // Unpacked meshes.vpp_pc
-        let samples_path = PathBuf::from("../../samples/meshes_extracted");
-
-        let mut num_failed = 0;
-        let mut num_success = 0;
-        for entry in std::fs::read_dir(samples_path).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-
-            if !entry.metadata().unwrap().is_file() || path.extension().unwrap() != "smesh_pc" {
-                continue;
-            }
-
-            let buf = std::fs::read(&path).unwrap();
-            let mut offset = 0;
-            if let Err(e) = StaticMesh::from_data(&buf, &mut offset) {
-                num_failed += 1;
-                println!("ERR: {path:?} {offset:#X?} {e}");
-            } else {
-                num_success += 1
-            }
-        }
-        println!("num_failed: {num_failed:?} / {NUM_SMESH:?}");
-        assert_eq!(num_failed, 0);
-        assert_eq!(num_success, NUM_SMESH);
-    }
-
-    #[cfg(not(feature = "no_gamedata"))]
-    #[test]
-    fn test_parse_every_smesh_reaches_end() {
-        // Unpacked meshes.vpp_pc
-        let samples_path = PathBuf::from("../../samples/meshes_extracted");
-
-        let mut num_failed = 0;
-        for entry in std::fs::read_dir(samples_path).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-
-            if !entry.metadata().unwrap().is_file() || path.extension().unwrap() != "smesh_pc" {
-                continue;
-            }
-
-            let buf = std::fs::read(&path).unwrap();
-            let mut offset = 0;
-            StaticMesh::from_data(&buf, &mut offset).unwrap();
-
-            align(&mut offset, 16);
-
-            if offset != buf.len() {
-                num_failed += 1;
-                println!(
-                    "Didn't reach end: {path:?} off: {offset:#X?}, end: {:#X?}",
-                    buf.len()
-                );
-            }
-        }
-        println!("num_failed: {num_failed:?} / {NUM_SMESH:?}");
-        assert_eq!(num_failed, 0);
-    }
-
-    #[cfg(not(feature = "no_gamedata"))]
-    #[test]
-    fn test_cycle_every_smesh() {
-        // Unpacked meshes.vpp_pc
-        let samples_path = PathBuf::from("../../samples/meshes_extracted");
-
-        let mut num_failed = 0;
-        for entry in std::fs::read_dir(samples_path).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-
-            if !entry.metadata().unwrap().is_file() || path.extension().unwrap() != "smesh_pc" {
-                continue;
-            }
-
-            let input_buf = std::fs::read(&path).unwrap();
-            let smesh = StaticMesh::from_data(&input_buf, &mut 0).unwrap();
-
-            let mut out_buf = Vec::with_capacity(input_buf.len());
-            let mut w = BufWriter::new(&mut out_buf);
-
-            smesh.write(&mut w, &mut 0).unwrap();
-            drop(w);
-
-            let input_slice = &input_buf[..out_buf.len()];
-            if out_buf != input_slice {
-                num_failed += 1;
-                println!("ERR: {path:?}");
-                // println!("exp: {input_slice:?}");
-                // println!("got: {out_buf:?}");
-            }
-        }
-        println!("num_failed: {num_failed:?} / {NUM_SMESH:?}");
-        assert_eq!(num_failed, 0);
-    }
-
-    #[cfg(not(feature = "no_gamedata"))]
-    #[test]
     fn test_cycle_every_smesh_to_end() {
-        // Unpacked meshes.vpp_pc
         let samples_path = PathBuf::from("../../samples/meshes_extracted");
 
         let mut num_failed = 0;
@@ -746,42 +646,11 @@ mod tests {
         }
         println!("num_failed: {num_failed:?} / {NUM_SMESH:?}");
         assert_eq!(num_failed, 0);
-    }
-
-    #[cfg(not(feature = "no_gamedata"))]
-    #[test]
-    fn test_parse_every_cmesh() {
-        // Unpacked meshes.vpp_pc
-        let samples_path = PathBuf::from("../../samples/meshes_extracted");
-
-        let mut num_failed = 0;
-        let mut num_success = 0;
-        for entry in std::fs::read_dir(samples_path).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-
-            if !entry.metadata().unwrap().is_file() || path.extension().unwrap() != "cmesh_pc" {
-                continue;
-            }
-
-            let buf = std::fs::read(&path).unwrap();
-            let mut offset = 0;
-            if let Err(e) = StaticMesh::from_data(&buf, &mut offset) {
-                num_failed += 1;
-                println!("ERR: {path:?} {offset:#X?} {e}");
-            } else {
-                num_success += 1
-            }
-        }
-        println!("num_failed: {num_failed:?} / {NUM_CMESH:?}");
-        assert_eq!(num_failed, 0);
-        assert_eq!(num_success, NUM_CMESH);
     }
 
     #[cfg(not(feature = "no_gamedata"))]
     #[test]
     fn test_cycle_every_cmesh_to_end() {
-        // Unpacked meshes.vpp_pc
         let samples_path = PathBuf::from("../../samples/meshes_extracted");
 
         let mut num_failed = 0;
@@ -812,12 +681,7 @@ mod tests {
                 );
             }
         }
-        println!("num_failed: {num_failed:?} / {NUM_SMESH:?}");
+        println!("num_failed: {num_failed:?} / {NUM_CMESH:?}");
         assert_eq!(num_failed, 0);
     }
-
-    // #[test]
-    // fn test_static_mesh_size() {
-    //     assert_eq!(size_of::<StaticMesh>(), 0x40);
-    // }
 }
