@@ -14,6 +14,7 @@ mod material;
 mod mesh;
 mod packfile;
 mod quaternion;
+mod shader;
 mod static_mesh;
 mod vector;
 
@@ -25,6 +26,7 @@ pub use material::*;
 pub use mesh::*;
 pub use packfile::*;
 pub use quaternion::*;
+pub use shader::*;
 pub use static_mesh::*;
 pub use vector::*;
 

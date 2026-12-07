@@ -9,6 +9,7 @@
 mod error;
 mod types;
 pub mod util;
+pub mod hash;
 
 pub use error::VolitionError;
 pub use types::*;
