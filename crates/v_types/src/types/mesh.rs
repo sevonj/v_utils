@@ -17,7 +17,7 @@ pub const V_ATTR_FLAG_BONES: u8 = 1;
 pub const V_ATTR_FLAG_NORMAL: u8 = 2;
 pub const V_ATTR_FLAG_UNK: u8 = 4; // maybe morph
 
-/// Deserialized
+/// Rearranged for editability.
 #[derive(Debug, Clone)]
 pub struct LodMeshData {
     /// Headers for rendered geometry that lives in VRAM
@@ -486,7 +486,7 @@ impl LodMeshHeaderExt {
     }
 }
 
-/// Deserialized
+/// Rearranged for editability.
 #[derive(Debug, Clone)]
 pub struct LodMeshExtData {
     pub unk_c: Vec<ExtUnkC>,
@@ -502,19 +502,11 @@ impl LodMeshExtData {
     pub fn to_bytes(&self, start_offset: usize) -> Vec<u8> {
         let mut out = Vec::new();
 
-        macro_rules! align_pad {
-            ($align:expr) => {
-                while (start_offset + out.len()) % $align != 0 {
-                    out.push(0);
-                }
-            };
-        }
-
-        align_pad!(4);
+        align_pad!(out, start_offset, 4);
         for c in &self.unk_c {
             out.extend_from_slice(&c.to_bytes());
         }
-        align_pad!(4);
+        align_pad!(out, start_offset, 4);
         for c in &self.unk_c {
             for entry in &c.entries {
                 out.extend_from_slice(&entry.texture_idx.to_le_bytes());
@@ -523,17 +515,17 @@ impl LodMeshExtData {
         }
 
         if let Some(unk_b) = &self.unk_b {
-            align_pad!(4);
+            align_pad!(out, start_offset, 4);
             for lod in unk_b {
                 out.extend_from_slice(&lod.ptr.to_le_bytes());
             }
             for lod in unk_b {
-                align_pad!(4);
+                align_pad!(out, start_offset, 4);
                 for b in &lod.entries {
                     out.extend_from_slice(&b.to_bytes());
                 }
                 for b in &lod.entries {
-                    align_pad!(4);
+                    align_pad!(out, start_offset, 4);
                     for entry in &b.entries {
                         out.extend_from_slice(entry);
                     }
@@ -542,14 +534,14 @@ impl LodMeshExtData {
         }
 
         if let Some(unk_a) = &self.unk_a {
-            align_pad!(4);
+            align_pad!(out, start_offset, 4);
             for a in unk_a {
                 out.extend_from_slice(&a.num_entries.to_le_bytes());
                 out.extend_from_slice(&a.unk_02.to_le_bytes());
                 out.extend_from_slice(&a.ptr.to_le_bytes());
             }
             for a in unk_a {
-                align_pad!(4);
+                align_pad!(out, start_offset, 4);
                 for entry in &a.entries {
                     out.extend_from_slice(entry);
                 }
@@ -557,13 +549,13 @@ impl LodMeshExtData {
         }
 
         if let Some(unk_d) = &self.unk_d {
-            align_pad!(4);
+            align_pad!(out, start_offset, 4);
             for d in unk_d {
                 out.extend_from_slice(&d.num_indices.to_le_bytes());
                 out.extend_from_slice(&d.ptr.to_le_bytes());
             }
             for d in unk_d {
-                align_pad!(16);
+                align_pad!(out, start_offset, 16);
                 for idx in &d.indices {
                     out.extend_from_slice(&idx.to_le_bytes());
                 }
@@ -616,13 +608,14 @@ impl ExtUnkC {
 }
 
 /// 1:1 from disk
+#[repr(C)]
 #[derive(Debug, Clone)]
 pub struct ExtUnkCEntry {
     pub texture_idx: i32,
     pub unk_04: [u8; 12],
 }
 
-/// Deserialized
+/// Rearranged for editability.
 #[derive(Debug, Clone)]
 pub struct ExtUnkBLod {
     /// Always -1
@@ -684,7 +677,7 @@ pub struct ExtUnkD {
     pub indices: Vec<u16>,
 }
 
-/// Deserialized
+/// Rearranged for editability.
 #[derive(Debug, Clone)]
 pub struct Mesh {
     pub header: MeshHeader,

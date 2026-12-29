@@ -11,7 +11,7 @@ use crate::LodMeshData;
 use crate::LodMeshExtData;
 use crate::LodMeshHeader;
 use crate::LodMeshHeaderExt;
-use crate::MaterialsDeserialized;
+use crate::MaterialsRearranged;
 use crate::Quaternion;
 use crate::Surface;
 use crate::Vector;
@@ -23,7 +23,7 @@ pub const MAX_TEXTURES: u16 = 100;
 pub const MAX_NAVPOINTS: u16 = 100;
 pub const MAX_BONES: u32 = 500;
 
-/// Deserialized, structured for editability
+/// Rearranged for editability.
 /// "cmesh and smesh share the same structure, called static_mesh (not confusing)"
 #[derive(Debug, Clone)]
 pub struct StaticMesh {
@@ -33,7 +33,7 @@ pub struct StaticMesh {
     pub navpoints: Vec<StaticMeshNavpoint>,
     /// Maybe.
     pub bone_indices: Vec<i32>,
-    pub matlib: MaterialsDeserialized,
+    pub matlib: MaterialsRearranged,
     pub mesh_header: LodMeshHeader,
     pub lod_mesh_header_ext: Option<LodMeshHeaderExt>,
     pub ext_data: Option<LodMeshExtData>,
@@ -83,7 +83,7 @@ impl StaticMesh {
         }
 
         offset = aligned(offset, 4);
-        let (matlib, matlib_end) = MaterialsDeserialized::from_bytes(buf, offset)?;
+        let (matlib, matlib_end) = MaterialsRearranged::from_bytes(buf, offset)?;
         offset = matlib_end;
 
         let mesh_header = LodMeshHeader::from_bytes(&buf[offset..])?;
@@ -128,15 +128,7 @@ impl StaticMesh {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
 
-        macro_rules! align_pad {
-            ($align:expr) => {
-                while out.len() % $align != 0 {
-                    out.push(0);
-                }
-            };
-        }
-
-        align_pad!(16);
+        align_pad!(out, 0, 16);
 
         out.extend_from_slice(&self.header.to_bytes());
         out.extend(std::iter::repeat_n(0, 0x40 - StaticMeshHeader::SIZE));
@@ -145,7 +137,7 @@ impl StaticMesh {
             out.extend_from_slice(&flag.to_le_bytes());
         }
 
-        align_pad!(16);
+        align_pad!(out, 0, 16);
         out.push(0);
         for name in &self.texture_names {
             out.extend_from_slice(name.as_bytes());
@@ -153,14 +145,14 @@ impl StaticMesh {
         }
 
         if !self.navpoints.is_empty() {
-            align_pad!(16);
+            align_pad!(out, 0, 16);
             for navpoint in &self.navpoints {
                 out.extend_from_slice(&navpoint.to_bytes());
             }
         }
 
         if !self.bone_indices.is_empty() {
-            align_pad!(16);
+            align_pad!(out, 0, 16);
             for boneidx in &self.bone_indices {
                 out.extend_from_slice(&boneidx.to_le_bytes());
             }
@@ -174,7 +166,7 @@ impl StaticMesh {
             out.extend_from_slice(&ext.to_bytes());
         }
 
-        align_pad!(16);
+        align_pad!(out, 0, 16);
         for lod in &self.lod_meshes {
             out.extend_from_slice(&lod.mesh.header.to_bytes());
         }
@@ -197,7 +189,7 @@ impl StaticMesh {
         }
         for lod in &self.lod_meshes {
             let mesh = &lod.mesh;
-            align_pad!(4);
+            align_pad!(out, 0, 4);
             out.extend_from_slice(&mesh.index_header.to_bytes());
 
             for vertex_header in &mesh.vertex_headers {
@@ -205,7 +197,7 @@ impl StaticMesh {
             }
 
             if let Some(shadow_mesh) = &lod.shadow_mesh {
-                align_pad!(4);
+                align_pad!(out, 0, 4);
                 out.extend_from_slice(&shadow_mesh.index_header.to_bytes());
 
                 for vertex_header in &shadow_mesh.vertex_headers {
@@ -214,10 +206,10 @@ impl StaticMesh {
             }
 
             if lod.shadow_mesh.is_some() {
-                align_pad!(16);
+                align_pad!(out, 0, 16);
                 out.extend_from_slice(&lod.shadow_vbuf);
 
-                align_pad!(16);
+                align_pad!(out, 0, 16);
                 out.extend_from_slice(&lod.shadow_ibuf);
             }
         }
@@ -227,7 +219,7 @@ impl StaticMesh {
             out.extend_from_slice(&ext_bytes);
         }
 
-        align_pad!(16);
+        align_pad!(out, 0, 16);
 
         out
     }

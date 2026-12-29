@@ -10,6 +10,15 @@ use std::any::type_name;
 
 use crate::error::VolitionError;
 
+macro_rules! align_pad {
+    ($out:ident, $base:expr, $align:expr) => {
+        while ($base + $out.len()) % $align != 0 {
+            $out.push(0);
+        }
+    };
+}
+pub(crate) use align_pad;
+
 pub fn check_fits_buf<T>(buf: &[u8]) -> Result<(), VolitionError> {
     let expected = size_of::<T>();
     if buf.len() < expected {
@@ -35,7 +44,6 @@ pub fn read_i32_le(buf: &[u8], offset: usize) -> i32 {
     i32::from_le_bytes(buf[offset..offset + 4].try_into().unwrap())
 }
 
-#[allow(dead_code)]
 pub fn read_u32_le(buf: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(buf[offset..offset + 4].try_into().unwrap())
 }

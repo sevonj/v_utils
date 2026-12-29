@@ -13,6 +13,7 @@ use crate::util::*;
 use serde::{Deserialize, Serialize};
 
 /// 1:1 from disk
+#[repr(C)]
 #[derive(Default, Debug, Clone)]
 pub struct Light {
     pub flags: i32,

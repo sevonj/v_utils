@@ -17,15 +17,15 @@ pub const MAX_UNKNOWN3S: u32 = 2000;
 pub const MAX_UNKNOWN4S: u16 = 50;
 pub const MAX_UKNOWN4_VALUE: usize = 0xffff;
 
-/// Structured for editability
+/// Rearranged for editability
 #[derive(Debug, Clone)]
-pub struct MaterialsDeserialized {
-    pub materials: Vec<MaterialDeserialized>,
-    pub mat_unknown3s: Vec<MaterialUnknown3Deserialized>,
+pub struct MaterialsRearranged {
+    pub materials: Vec<MaterialRearranged>,
+    pub mat_unknown3s: Vec<MaterialUnknown3Rearranged>,
 }
 
-impl MaterialsDeserialized {
-    /// Returns (MaterialsDeserialized, end_offset).
+impl MaterialsRearranged {
+    /// Returns (MaterialsRearranged, end_offset).
     pub fn from_bytes(buf: &[u8], start_offset: usize) -> Result<(Self, usize), VolitionError> {
         let mut offset = aligned(start_offset, 4);
 
@@ -46,9 +46,9 @@ impl MaterialsDeserialized {
             material_ids.insert(head.id);
         }
 
-        let mut materials: Vec<MaterialDeserialized> = material_headers
+        let mut materials: Vec<MaterialRearranged> = material_headers
             .iter()
-            .map(MaterialDeserialized::new)
+            .map(MaterialRearranged::new)
             .collect();
 
         for (material, mat_header) in materials.iter_mut().zip(&material_headers) {
@@ -203,10 +203,10 @@ impl MaterialsDeserialized {
             mat_unknown4s.push(unk4s);
         }
 
-        let mat_unknown3s: Vec<MaterialUnknown3Deserialized> = unk3_headers
+        let mat_unknown3s: Vec<MaterialUnknown3Rearranged> = unk3_headers
             .iter()
             .zip(mat_unknown4s)
-            .map(|(unk3, unk4s)| MaterialUnknown3Deserialized::new(unk3).with_unknown4s(unk4s))
+            .map(|(unk3, unk4s)| MaterialUnknown3Rearranged::new(unk3).with_unknown4s(unk4s))
             .collect::<Vec<_>>();
 
         Ok((
@@ -221,15 +221,7 @@ impl MaterialsDeserialized {
     pub fn to_bytes(&self, start_offset: usize) -> Vec<u8> {
         let mut out = Vec::new();
 
-        macro_rules! align_pad {
-            ($align:expr) => {
-                while (start_offset + out.len()) % $align != 0 {
-                    out.push(0);
-                }
-            };
-        }
-
-        align_pad!(4);
+        align_pad!(out, start_offset, 4);
 
         let num_const_vectors: usize = self
             .materials
@@ -251,14 +243,14 @@ impl MaterialsDeserialized {
         }
 
         for material in &self.materials {
-            align_pad!(4);
+            align_pad!(out, start_offset, 4);
             for data in &material.unknown1s {
                 out.extend_from_slice(&data.to_bytes());
             }
         }
 
         for material in &self.materials {
-            align_pad!(4);
+            align_pad!(out, start_offset, 4);
             let num_floats_a = material.const_vecs_a.len() as u32 * 4;
             let num_floats_b = material.const_vecs_b.len() as u32 * 4;
 
@@ -275,7 +267,7 @@ impl MaterialsDeserialized {
             out.extend_from_slice(&b.to_bytes());
         }
 
-        align_pad!(16);
+        align_pad!(out, start_offset, 16);
 
         let mut consts_buf = vec![0xff; len_const_block];
         for material in &self.materials {
@@ -473,10 +465,9 @@ impl MaterialsHeader {
     }
 }
 
-/// Structured for editability
+/// Rearranged for editability.
 #[derive(Debug, Clone)]
-#[repr(C)]
-pub struct MaterialDeserialized {
+pub struct MaterialRearranged {
     /// name checksum?
     pub shader: i32,
     pub id: i32,
@@ -492,7 +483,7 @@ pub struct MaterialDeserialized {
     pub ptr_14: i32,
 }
 
-impl MaterialDeserialized {
+impl MaterialRearranged {
     pub fn new(mat: &Material) -> Self {
         Self {
             shader: mat.shader,
@@ -701,10 +692,10 @@ impl MaterialTextureEntry {
     }
 }
 
-/// Structured for editability
+/// Rearranged for editability
 #[derive(Debug, Clone)]
 #[repr(C)]
-pub struct MaterialUnknown3Deserialized {
+pub struct MaterialUnknown3Rearranged {
     pub unk_00: i32,
     pub material_id: i32,
     pub unknown4s: Vec<i32>,
@@ -712,7 +703,7 @@ pub struct MaterialUnknown3Deserialized {
     pub ptr_0c: i32,
 }
 
-impl MaterialUnknown3Deserialized {
+impl MaterialUnknown3Rearranged {
     pub fn new(mat: &MaterialUnknown3) -> Self {
         Self {
             unk_00: mat.unk_00,

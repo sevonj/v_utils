@@ -48,20 +48,3 @@ pub fn crc_volition(name: &str) -> u32 {
     }
     crc
 }
-
-#[allow(dead_code)]
-fn crc_table() -> [u32; 256] {
-    let mut table = [0u32; 256];
-    for i in 0..256u32 {
-        let mut c = i;
-        for _ in 0..8 {
-            c = if c & 1 != 0 {
-                0xEDB8_8320 ^ (c >> 1)
-            } else {
-                c >> 1
-            };
-        }
-        table[i as usize] = c;
-    }
-    table
-}

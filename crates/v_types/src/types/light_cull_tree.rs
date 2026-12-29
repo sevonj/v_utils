@@ -158,6 +158,7 @@ impl LightCullTree {
 }
 
 /// 1:1 from disk
+#[repr(C)]
 #[derive(Debug, Clone)]
 pub struct LightCullNode {
     pub bounds_min: Vector,

@@ -10,51 +10,35 @@ mod light_block;
 
 pub use light_block::*;
 
-use crate::FileType;
 use crate::Vector;
 use crate::VolitionError;
 use crate::util::*;
+use std::collections::HashMap;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone)]
 pub struct Chunk {
     pub header: ChunkHeader,
+    /// Block 0x00. World geometry.
     pub static_geom: Vec<u8>,
+    /// Block 0x01. World lights.
     pub lights: Option<Vec<u8>>,
+    /// Block 0x03. Player start positions for unknown use.
     pub player_starts: Option<Vec<u8>>,
-    pub block_04: Option<Vec<u8>>,
+    /// Block 0x05.
     pub mckh: Vec<u8>,
-    pub block_06: Option<Vec<u8>>,
-    pub block_07: Option<Vec<u8>>,
-    pub block_08: Option<Vec<u8>>,
-    pub block_09: Option<Vec<u8>>,
-    pub block_0a: Option<Vec<u8>>,
-    pub block_0b: Option<Vec<u8>>,
-    pub block_0c: Option<Vec<u8>>,
-    pub block_0d: Option<Vec<u8>>,
-    pub block_0e: Option<Vec<u8>>,
-    pub block_0f: Option<Vec<u8>>,
-    pub block_10: Option<Vec<u8>>,
-    pub block_11: Option<Vec<u8>>,
+    /// Block 0x12.
     pub dtnc: Option<Vec<u8>>,
+    /// Block 0x13.
     pub ltnc: Option<Vec<u8>>,
-    pub block_14: Option<Vec<u8>>,
-    pub block_15: Option<Vec<u8>>,
+    /// Block 0x16. Havok MOPP
     pub mopp: Option<Vec<u8>>,
-    pub block_17: Option<Vec<u8>>,
-    pub block_18: Option<Vec<u8>>,
-    pub block_1a: Option<Vec<u8>>,
-    pub block_1b: Option<Vec<u8>>,
-    pub block_1c: Option<Vec<u8>>,
-    pub block_1e: Option<Vec<u8>>,
-    pub block_1f: Option<Vec<u8>>,
-    pub block_20: Option<Vec<u8>>,
-    pub block_21: Option<Vec<u8>>,
+    /// Block 0x22. Required.
     pub block_22: Vec<u8>,
-    pub block_23: Option<Vec<u8>>,
-    pub block_24: Option<Vec<u8>>,
+    /// Block 0x25. Required.
     pub block_25: Vec<u8>,
-    pub block_26: Option<Vec<u8>>,
+    /// Other blocks keyed by block type.
+    pub extra_blocks: HashMap<u32, Vec<u8>>,
 }
 
 impl Chunk {
@@ -85,39 +69,13 @@ impl Chunk {
         let mut static_geom = Vec::new();
         let mut lights = None;
         let mut player_starts = None;
-        let mut block_04 = None;
         let mut mckh = Vec::new();
-        let mut block_06 = None;
-        let mut block_07 = None;
-        let mut block_08 = None;
-        let mut block_09 = None;
-        let mut block_0a = None;
-        let mut block_0b = None;
-        let mut block_0c = None;
-        let mut block_0d = None;
-        let mut block_0e = None;
-        let mut block_0f = None;
-        let mut block_10 = None;
-        let mut block_11 = None;
-        let mut block_12 = None;
-        let mut block_13 = None;
-        let mut block_14 = None;
-        let mut block_15 = None;
-        let mut block_16 = None;
-        let mut block_17 = None;
-        let mut block_18 = None;
-        let mut block_1a = None;
-        let mut block_1b = None;
-        let mut block_1c = None;
-        let mut block_1e = None;
-        let mut block_1f = None;
-        let mut block_20 = None;
-        let mut block_21 = None;
+        let mut dtnc = None;
+        let mut ltnc = None;
+        let mut mopp = None;
         let mut block_22 = Vec::new();
-        let mut block_23 = None;
-        let mut block_24 = None;
         let mut block_25 = Vec::new();
-        let mut block_26 = None;
+        let mut extra_blocks = HashMap::new();
 
         let mut visited_blocks = HashSet::new();
 
@@ -144,39 +102,22 @@ impl Chunk {
                 0x00 => static_geom = raw.to_vec(),
                 0x01 => lights = Some(raw.to_vec()),
                 0x03 => player_starts = Some(raw.to_vec()),
-                0x04 => block_04 = Some(raw.to_vec()),
                 0x05 => mckh = raw.to_vec(),
-                0x06 => block_06 = Some(raw.to_vec()),
-                0x07 => block_07 = Some(raw.to_vec()),
-                0x08 => block_08 = Some(raw.to_vec()),
-                0x09 => block_09 = Some(raw.to_vec()),
-                0x0a => block_0a = Some(raw.to_vec()),
-                0x0b => block_0b = Some(raw.to_vec()),
-                0x0c => block_0c = Some(raw.to_vec()),
-                0x0d => block_0d = Some(raw.to_vec()),
-                0x0e => block_0e = Some(raw.to_vec()),
-                0x0f => block_0f = Some(raw.to_vec()),
-                0x10 => block_10 = Some(raw.to_vec()),
-                0x11 => block_11 = Some(raw.to_vec()),
-                0x12 => block_12 = Some(raw.to_vec()),
-                0x13 => block_13 = Some(raw.to_vec()),
-                0x14 => block_14 = Some(raw.to_vec()),
-                0x15 => block_15 = Some(raw.to_vec()),
-                0x16 => block_16 = Some(raw.to_vec()),
-                0x17 => block_17 = Some(raw.to_vec()),
-                0x18 => block_18 = Some(raw.to_vec()),
-                0x1a => block_1a = Some(raw.to_vec()),
-                0x1b => block_1b = Some(raw.to_vec()),
-                0x1c => block_1c = Some(raw.to_vec()),
-                0x1e => block_1e = Some(raw.to_vec()),
-                0x1f => block_1f = Some(raw.to_vec()),
-                0x20 => block_20 = Some(raw.to_vec()),
-                0x21 => block_21 = Some(raw.to_vec()),
+                0x12 => dtnc = Some(raw.to_vec()),
+                0x13 => ltnc = Some(raw.to_vec()),
+                0x16 => mopp = Some(raw.to_vec()),
                 0x22 => block_22 = raw.to_vec(),
-                0x23 => block_23 = Some(raw.to_vec()),
-                0x24 => block_24 = Some(raw.to_vec()),
                 0x25 => block_25 = raw.to_vec(),
-                0x26 => block_26 = Some(raw.to_vec()),
+                0x04
+                | 0x06..=0x11
+                | 0x14..=0x15
+                | 0x17..=0x18
+                | 0x1a..=0x1c
+                | 0x1e..=0x21
+                | 0x23..=0x24
+                | 0x26 => {
+                    extra_blocks.insert(entry.block_type, raw.to_vec());
+                }
                 _ => {
                     return Err(VolitionError::UnexpectedValue {
                         desc: "Chunk: unknown block type",
@@ -191,86 +132,41 @@ impl Chunk {
             static_geom,
             lights,
             player_starts,
-            block_04,
             mckh,
-            block_06,
-            block_07,
-            block_08,
-            block_09,
-            block_0a,
-            block_0b,
-            block_0c,
-            block_0d,
-            block_0e,
-            block_0f,
-            block_10,
-            block_11,
-            dtnc: block_12,
-            ltnc: block_13,
-            block_14,
-            block_15,
-            mopp: block_16,
-            block_17,
-            block_18,
-            block_1a,
-            block_1b,
-            block_1c,
-            block_1e,
-            block_1f,
-            block_20,
-            block_21,
+            dtnc,
+            ltnc,
+            mopp,
             block_22,
-            block_23,
-            block_24,
             block_25,
-            block_26,
+            extra_blocks,
         })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let optional = [
-            (0x01, &self.lights),
-            (0x03, &self.player_starts),
-            (0x04, &self.block_04),
-            (0x06, &self.block_06),
-            (0x07, &self.block_07),
-            (0x08, &self.block_08),
-            (0x09, &self.block_09),
-            (0x0a, &self.block_0a),
-            (0x0b, &self.block_0b),
-            (0x0c, &self.block_0c),
-            (0x0d, &self.block_0d),
-            (0x0e, &self.block_0e),
-            (0x0f, &self.block_0f),
-            (0x10, &self.block_10),
-            (0x11, &self.block_11),
-            (0x12, &self.dtnc),
-            (0x13, &self.ltnc),
-            (0x14, &self.block_14),
-            (0x15, &self.block_15),
-            (0x16, &self.mopp),
-            (0x17, &self.block_17),
-            (0x18, &self.block_18),
-            (0x1a, &self.block_1a),
-            (0x1b, &self.block_1b),
-            (0x1e, &self.block_1e),
-            (0x1f, &self.block_1f),
-            (0x20, &self.block_20),
-            (0x21, &self.block_21),
-            (0x23, &self.block_23),
-            (0x24, &self.block_24),
-            (0x26, &self.block_26),
-        ];
-
         let mut blocks: Vec<(u32, &[u8])> = vec![
             (0x00, &self.static_geom),
             (0x05, &self.mckh),
             (0x22, &self.block_22),
             (0x25, &self.block_25),
         ];
+
+        let optional = [
+            (0x01, &self.lights),
+            (0x03, &self.player_starts),
+            (0x12, &self.dtnc),
+            (0x13, &self.ltnc),
+            (0x16, &self.mopp),
+        ];
         blocks.extend(optional.into_iter().filter_map(|(block_type, data)| {
             data.as_ref().map(|data| (block_type, data.as_slice()))
         }));
+
+        blocks.extend(
+            self.extra_blocks
+                .iter()
+                .map(|(&block_type, data)| (block_type, data.as_slice())),
+        );
+
         blocks.sort_by_key(|&(block_type, _)| block_type);
 
         let mut header = self.header.clone();
@@ -309,37 +205,8 @@ pub struct ChunkHeader {
     pub flags: i32,
     pub num_blocks: u32,
 
-    // Very likely checksums
-    pub hash_0x14: i32,
-    pub hash_0x18: i32,
-    pub hash_0x1c: i32,
-    pub hash_0x20: i32,
-    pub hash_0x24: i32,
-    pub hash_0x28: i32,
-    pub hash_0x2c: i32,
-    pub hash_0x30: i32,
-    pub hash_0x34: i32,
-    pub hash_0x38: i32,
-    pub hash_0x3c: i32,
-    pub hash_0x40: i32,
-    pub hash_0x44: i32,
-    pub hash_0x48: i32,
-    pub hash_0x4c: i32,
-    pub hash_0x50: i32,
-    pub hash_0x54: i32,
-    pub hash_0x58: i32,
-    pub hash_0x5c: i32,
-    pub hash_0x60: i32,
-    pub hash_0x64: i32,
-    pub hash_0x68: i32,
-    pub hash_0x6c: i32,
-    pub hash_0x70: i32,
-    pub hash_0x74: i32,
-    pub hash_0x78: i32,
-    pub hash_0x7c: i32,
-    pub hash_0x80: i32,
-    pub hash_0x84: i32,
-    pub hash_0x88: i32,
+    // Very likely checksums (i32s starting at 0x14..=0x88)
+    pub hashes: [i32; 30],
 
     /// First half of GPU chunk. Contains models.
     pub len_gpu_chunk_a: u32,
@@ -396,14 +263,7 @@ impl ChunkHeader {
         check_fits_buf::<Self>(buf)?;
 
         let magic = read_i32_le(buf, 0);
-        if magic != Self::SIGNATURE {
-            return Err(VolitionError::InvalidSignature(FileType::Chunk, magic));
-        }
-
         let version = read_u32_le(buf, 0x4);
-        if version != Self::VERSION {
-            return Err(VolitionError::UnknownVersion(FileType::Chunk, version));
-        }
 
         Ok(Self {
             magic,
@@ -411,36 +271,13 @@ impl ChunkHeader {
             header0x08: read_i32_le(buf, 0x8),
             flags: read_i32_le(buf, 0xc),
             num_blocks: read_u32_le(buf, 0x10),
-            hash_0x14: read_i32_le(buf, 0x14),
-            hash_0x18: read_i32_le(buf, 0x18),
-            hash_0x1c: read_i32_le(buf, 0x1c),
-            hash_0x20: read_i32_le(buf, 0x20),
-            hash_0x24: read_i32_le(buf, 0x24),
-            hash_0x28: read_i32_le(buf, 0x28),
-            hash_0x2c: read_i32_le(buf, 0x2c),
-            hash_0x30: read_i32_le(buf, 0x30),
-            hash_0x34: read_i32_le(buf, 0x34),
-            hash_0x38: read_i32_le(buf, 0x38),
-            hash_0x3c: read_i32_le(buf, 0x3c),
-            hash_0x40: read_i32_le(buf, 0x40),
-            hash_0x44: read_i32_le(buf, 0x44),
-            hash_0x48: read_i32_le(buf, 0x48),
-            hash_0x4c: read_i32_le(buf, 0x4c),
-            hash_0x50: read_i32_le(buf, 0x50),
-            hash_0x54: read_i32_le(buf, 0x54),
-            hash_0x58: read_i32_le(buf, 0x58),
-            hash_0x5c: read_i32_le(buf, 0x5c),
-            hash_0x60: read_i32_le(buf, 0x60),
-            hash_0x64: read_i32_le(buf, 0x64),
-            hash_0x68: read_i32_le(buf, 0x68),
-            hash_0x6c: read_i32_le(buf, 0x6c),
-            hash_0x70: read_i32_le(buf, 0x70),
-            hash_0x74: read_i32_le(buf, 0x74),
-            hash_0x78: read_i32_le(buf, 0x78),
-            hash_0x7c: read_i32_le(buf, 0x7c),
-            hash_0x80: read_i32_le(buf, 0x80),
-            hash_0x84: read_i32_le(buf, 0x84),
-            hash_0x88: read_i32_le(buf, 0x88),
+            hashes: {
+                let mut arr = [0i32; 30];
+                for (i, item) in arr.iter_mut().enumerate() {
+                    *item = read_i32_le(buf, 0x14 + i * 4);
+                }
+                arr
+            },
             len_gpu_chunk_a: read_u32_le(buf, 0x8c),
             len_gpu_chunk_b: read_u32_le(buf, 0x90),
             num_objects: read_u32_le(buf, 0x94),
@@ -474,36 +311,9 @@ impl ChunkHeader {
         bytes.extend_from_slice(&self.header0x08.to_le_bytes());
         bytes.extend_from_slice(&self.flags.to_le_bytes());
         bytes.extend_from_slice(&self.num_blocks.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x14.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x18.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x1c.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x20.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x24.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x28.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x2c.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x30.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x34.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x38.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x3c.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x40.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x44.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x48.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x4c.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x50.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x54.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x58.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x5c.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x60.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x64.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x68.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x6c.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x70.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x74.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x78.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x7c.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x80.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x84.to_le_bytes());
-        bytes.extend_from_slice(&self.hash_0x88.to_le_bytes());
+        for hash in &self.hashes {
+            bytes.extend_from_slice(&hash.to_le_bytes());
+        }
         bytes.extend_from_slice(&self.len_gpu_chunk_a.to_le_bytes());
         bytes.extend_from_slice(&self.len_gpu_chunk_b.to_le_bytes());
         bytes.extend_from_slice(&self.num_objects.to_le_bytes());
@@ -533,6 +343,7 @@ impl ChunkHeader {
 
 /// 1:1 from disk
 #[derive(Debug, Clone, PartialEq)]
+#[repr(C)]
 pub struct ChunkBlockEntry {
     pub block_type: u32,
     pub len: u32,
@@ -554,44 +365,21 @@ mod tests {
         header_buf[0x04..0x08].copy_from_slice(&ChunkHeader::VERSION.to_le_bytes());
         let header = ChunkHeader::from_bytes(&header_buf).unwrap();
 
+        let mut extra_blocks = std::collections::HashMap::new();
+        extra_blocks.insert(0x26, vec![0xFF; 5]);
+
         let chunk = Chunk {
             header,
             static_geom: vec![0xAA; 20],
             lights: Some(vec![0xBB; 3]),
             player_starts: None,
-            block_04: None,
             mckh: vec![0xCC; 31],
-            block_06: None,
-            block_07: None,
-            block_08: None,
-            block_09: None,
-            block_0a: None,
-            block_0b: None,
-            block_0c: None,
-            block_0d: None,
-            block_0e: None,
-            block_0f: None,
-            block_10: None,
-            block_11: None,
             dtnc: None,
             ltnc: None,
-            block_14: None,
-            block_15: None,
             mopp: None,
-            block_17: None,
-            block_18: None,
-            block_1a: None,
-            block_1b: None,
-            block_1c: None,
-            block_1e: None,
-            block_1f: None,
-            block_20: None,
-            block_21: None,
             block_22: vec![0xDD; 64],
-            block_23: None,
-            block_24: None,
             block_25: vec![0xEE; 16],
-            block_26: Some(vec![0xFF; 5]),
+            extra_blocks,
         };
 
         let bytes = chunk.to_bytes();
@@ -603,8 +391,11 @@ mod tests {
         assert_eq!(parsed.mckh, chunk.mckh);
         assert_eq!(parsed.block_22, chunk.block_22);
         assert_eq!(parsed.block_25, chunk.block_25);
-        assert_eq!(parsed.block_26, chunk.block_26);
-        assert_eq!(parsed.block_04, None);
+        assert_eq!(
+            parsed.extra_blocks.get(&0x26),
+            chunk.extra_blocks.get(&0x26)
+        );
+        assert_eq!(parsed.extra_blocks.get(&0x04), None);
 
         let dir_offset = bytes.len() - 6 * ChunkBlockEntry::SIZE;
         for i in 0..6 {
@@ -631,36 +422,9 @@ mod tests {
         buf.extend_from_slice(&0x11111211_i32.to_le_bytes()); // header0x08: i32,
         buf.extend_from_slice(&0x22222322_i32.to_le_bytes()); // flags: i32,
         buf.extend_from_slice(&0x33333433_i32.to_le_bytes()); // num_blocks: u32,
-        buf.extend_from_slice(&0x14141414_i32.to_le_bytes()); // hash_0x14: i32,
-        buf.extend_from_slice(&0x18181818_i32.to_le_bytes()); // hash_0x18: i32,
-        buf.extend_from_slice(&0x1c1c1c1c_i32.to_le_bytes()); // hash_0x1c: i32,
-        buf.extend_from_slice(&0x20202020_i32.to_le_bytes()); // hash_0x20: i32,
-        buf.extend_from_slice(&0x24242424_i32.to_le_bytes()); // hash_0x24: i32,
-        buf.extend_from_slice(&0x28282828_i32.to_le_bytes()); // hash_0x28: i32,
-        buf.extend_from_slice(&0x2c2c2c2c_i32.to_le_bytes()); // hash_0x2c: i32,
-        buf.extend_from_slice(&0x30303030_i32.to_le_bytes()); // hash_0x30: i32,
-        buf.extend_from_slice(&0x34343434_i32.to_le_bytes()); // hash_0x34: i32,
-        buf.extend_from_slice(&0x38383838_i32.to_le_bytes()); // hash_0x38: i32,
-        buf.extend_from_slice(&0x3c3c3c3c_i32.to_le_bytes()); // hash_0x3c: i32,
-        buf.extend_from_slice(&0x40404040_i32.to_le_bytes()); // hash_0x40: i32,
-        buf.extend_from_slice(&0x44444444_i32.to_le_bytes()); // hash_0x44: i32,
-        buf.extend_from_slice(&0x48484848_i32.to_le_bytes()); // hash_0x48: i32,
-        buf.extend_from_slice(&0x4c4c4c4c_i32.to_le_bytes()); // hash_0x4c: i32,
-        buf.extend_from_slice(&0x50505050_i32.to_le_bytes()); // hash_0x50: i32,
-        buf.extend_from_slice(&0x54545454_i32.to_le_bytes()); // hash_0x54: i32,
-        buf.extend_from_slice(&0x58585858_i32.to_le_bytes()); // hash_0x58: i32,
-        buf.extend_from_slice(&0x5c5c5c5c_i32.to_le_bytes()); // hash_0x5c: i32,
-        buf.extend_from_slice(&0x60606060_i32.to_le_bytes()); // hash_0x60: i32,
-        buf.extend_from_slice(&0x64646464_i32.to_le_bytes()); // hash_0x64: i32,
-        buf.extend_from_slice(&0x68686868_i32.to_le_bytes()); // hash_0x68: i32,
-        buf.extend_from_slice(&0x6c6c6c6c_i32.to_le_bytes()); // hash_0x6c: i32,
-        buf.extend_from_slice(&0x70707070_i32.to_le_bytes()); // hash_0x70: i32,
-        buf.extend_from_slice(&0x74747474_i32.to_le_bytes()); // hash_0x74: i32,
-        buf.extend_from_slice(&0x78787878_i32.to_le_bytes()); // hash_0x78: i32,
-        buf.extend_from_slice(&0x7c7c7c7c_i32.to_le_bytes()); // hash_0x7c: i32,
-        buf.extend_from_slice(&0x80808080_u32.to_le_bytes()); // hash_0x80: i32,
-        buf.extend_from_slice(&0x84848484_u32.to_le_bytes()); // hash_0x84: i32,
-        buf.extend_from_slice(&0x88888888_u32.to_le_bytes()); // hash_0x88: i32,
+        for i in 0..30 {
+            buf.extend_from_slice(&(0x1000 + i as i32).to_le_bytes()); // hashes[i]
+        }
         buf.extend_from_slice(&0x12526942_i32.to_le_bytes()); // len_gpu_chunk_a: u32,
         buf.extend_from_slice(&0x12526943_i32.to_le_bytes()); // len_gpu_chunk_b: u32,
         buf.extend_from_slice(&37_i32.to_le_bytes()); // num_objects: u32,
