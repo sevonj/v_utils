@@ -123,10 +123,10 @@ impl ModelData {
             return;
         }
 
-        if !has_shadow_lods && new_smesh.mesh_header.has_shadow_meshes() {
+        if !has_shadow_lods && new_smesh.lod_header.has_shadow_meshes() {
             logger.log("ERROR: GLTF doesn't have shadow lods, but target does.");
             return;
-        } else if has_shadow_lods && !new_smesh.mesh_header.has_shadow_meshes() {
+        } else if has_shadow_lods && !new_smesh.lod_header.has_shadow_meshes() {
             logger.log("ERROR: GLTF has shadow lods, but target doesn't.");
             return;
         }
@@ -242,7 +242,7 @@ impl ModelData {
 
         new_smesh.header.bounding_center = bounds.center();
         new_smesh.header.bounding_radius = bounds.radius();
-        new_smesh.mesh_header.bbox = bounds;
+        new_smesh.lod_header.bbox = bounds;
 
         self.smesh = new_smesh;
         self.g_smesh = Some(new_g_smesh);

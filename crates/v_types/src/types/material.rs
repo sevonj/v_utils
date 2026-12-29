@@ -11,10 +11,10 @@ use std::collections::HashSet;
 use crate::VolitionError;
 use crate::util::*;
 
-pub const MAX_MATERIALS: u32 = 200;
-pub const MAX_CONSTANTS: u32 = 10000;
-pub const MAX_UNKNOWN3S: u32 = 2000;
-pub const MAX_UNKNOWN4S: u16 = 50;
+pub const MAX_MATERIALS: u32 = 10_000;
+pub const MAX_CONSTANTS: u32 = 1_000_000;
+pub const MAX_UNKNOWN3S: u32 = 100_000;
+pub const MAX_UNKNOWN4S: u16 = 1_000;
 pub const MAX_UKNOWN4_VALUE: usize = 0xffff;
 
 /// Rearranged for editability

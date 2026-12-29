@@ -42,7 +42,7 @@ impl Widget for LodMeshInspector<'_> {
 
             ui.label("Geometry");
 
-            header_ui(ui, &mesh.mesh_header);
+            header_ui(ui, &mesh.lod_header);
 
             ui.add_space(SPACE);
 
@@ -167,7 +167,7 @@ fn geom_header_ui(ui: &mut egui::Ui, header: &MeshHeader) {
             row.col(|ui| {
                 ui.horizontal(|ui| {
                     ui.label("unk_00:");
-                    ui.monospace(format!("{:04X?}", header.unk_00));
+                    ui.monospace(format!("{:04X?}", header.flags));
                 });
             });
         });

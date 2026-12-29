@@ -32,6 +32,28 @@ pub fn check_fits_buf<T>(buf: &[u8]) -> Result<(), VolitionError> {
     }
 }
 
+pub(crate) fn take<'a>(
+    buf: &'a [u8],
+    offset: &mut usize,
+    len: usize,
+    for_what: &'static str,
+) -> Result<&'a [u8], VolitionError> {
+    let end = offset
+        .checked_add(len)
+        .ok_or(VolitionError::BufferTooSmall {
+            for_what,
+            need: usize::MAX,
+            avail: buf.len(),
+        })?;
+    let data = buf.get(*offset..end).ok_or(VolitionError::BufferTooSmall {
+        for_what,
+        need: end,
+        avail: buf.len(),
+    })?;
+    *offset = end;
+    Ok(data)
+}
+
 /// Errors if value is infinite, NaN, or subnormal
 pub const fn validate_f32(value: f32, field: &'static str) -> Result<(), VolitionError> {
     if value.is_infinite() || value.is_nan() || value.is_subnormal() {

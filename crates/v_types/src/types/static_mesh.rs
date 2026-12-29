@@ -34,7 +34,7 @@ pub struct StaticMesh {
     /// Maybe.
     pub bone_indices: Vec<i32>,
     pub matlib: MaterialsRearranged,
-    pub mesh_header: LodMeshHeader,
+    pub lod_header: LodMeshHeader,
     pub lod_mesh_header_ext: Option<LodMeshHeaderExt>,
     pub ext_data: Option<LodMeshExtData>,
     pub lod_meshes: Vec<LodMeshData>,
@@ -86,7 +86,7 @@ impl StaticMesh {
         let (matlib, matlib_end) = MaterialsRearranged::from_bytes(buf, offset)?;
         offset = matlib_end;
 
-        let mesh_header = LodMeshHeader::from_bytes(&buf[offset..])?;
+        let lod_header = LodMeshHeader::from_bytes(&buf[offset..])?;
         offset += LodMeshHeader::SIZE;
 
         let lod_mesh_header_ext = if header.lod_ext_format != 0 {
@@ -97,15 +97,49 @@ impl StaticMesh {
             None
         };
 
-        let (render, shadow, headers_end) = mesh_header.read_headers_and_surfaces(buf, offset)?;
+        let num_lods = lod_header.num_lods as usize;
+
+        let (mesh_headers, shadow_headers, headers_end) = lod_header.read_headers(buf, offset)?;
         offset = headers_end;
 
-        let (lod_meshes, buffers_end) = mesh_header.read_buffers(buf, offset, render, shadow)?;
+        let mut mesh_surfaces = Vec::with_capacity(num_lods);
+        let mut shadow_surfaces = if lod_header.has_shadow_meshes() {
+            Some(Vec::with_capacity(num_lods))
+        } else {
+            None
+        };
+
+        for i in 0..num_lods {
+            mesh_surfaces.push(mesh_headers[i].read_surfaces(buf, &mut offset)?);
+
+            if let Some(headers) = &shadow_headers {
+                let surfaces = headers[i].read_surfaces(buf, &mut offset)?;
+                for surf in &surfaces {
+                    if surf.vbuf != 0 {
+                        return Err(VolitionError::ExpectedExactValue {
+                            field: "Surface::vbuf (shadow mesh)",
+                            expected: 0,
+                            got: surf.vbuf as i32,
+                        });
+                    }
+                }
+                shadow_surfaces.as_mut().unwrap().push(surfaces);
+            }
+        }
+
+        let (lod_meshes, buffers_end) = lod_header.read_buffers(
+            buf,
+            offset,
+            mesh_headers,
+            mesh_surfaces,
+            shadow_headers,
+            shadow_surfaces,
+        )?;
         offset = buffers_end;
 
         let ext_data = match &lod_mesh_header_ext {
             Some(ext) => {
-                let (data, _) = ext.read_data(mesh_header.num_lods as usize, buf, offset)?;
+                let (data, _) = ext.read_data(lod_header.num_lods as usize, buf, offset)?;
                 Some(data)
             }
             None => None,
@@ -118,7 +152,7 @@ impl StaticMesh {
             navpoints,
             bone_indices,
             matlib,
-            mesh_header,
+            lod_header,
             lod_mesh_header_ext,
             ext_data,
             lod_meshes,
@@ -161,7 +195,7 @@ impl StaticMesh {
         let matlib_bytes = self.matlib.to_bytes(out.len());
         out.extend_from_slice(&matlib_bytes);
 
-        out.extend_from_slice(&self.mesh_header.to_bytes());
+        out.extend_from_slice(&self.lod_header.to_bytes());
         if let Some(ext) = &self.lod_mesh_header_ext {
             out.extend_from_slice(&ext.to_bytes());
         }
@@ -177,13 +211,13 @@ impl StaticMesh {
         }
         for lod in &self.lod_meshes {
             let mesh = &lod.mesh;
-            for surf in &mesh.surfaces {
-                out.extend_from_slice(&surf.to_bytes());
+            for surface in &mesh.surfaces {
+                out.extend_from_slice(&surface.to_bytes());
             }
 
             if let Some(shadow_mesh) = &lod.shadow_mesh {
-                for surf in &shadow_mesh.surfaces {
-                    out.extend_from_slice(&surf.to_bytes());
+                for surface in &shadow_mesh.surfaces {
+                    out.extend_from_slice(&surface.to_bytes());
                 }
             }
         }
@@ -228,7 +262,7 @@ impl StaticMesh {
         let mut out = String::new();
 
         out += "# v_modelview StaticMesh dump\n";
-        if self.mesh_header.has_shadow_meshes() {
+        if self.lod_header.has_shadow_meshes() {
             out += "# INFO: Model has shadow mesh.\n";
         } else {
             out += "# INFO: Model doesn't have shadow mesh.\n";
@@ -590,7 +624,7 @@ mod tests {
     #[cfg(not(feature = "no_gamedata"))]
     #[test]
     fn test_cycle_every_smesh_to_end() {
-        let samples_path = PathBuf::from("../../samples/old/meshes_extracted");
+        let samples_path = PathBuf::from("../../samples/meshes_extracted");
 
         let mut num_failed = 0;
         let mut num_tested = 0;
@@ -626,7 +660,7 @@ mod tests {
     #[cfg(not(feature = "no_gamedata"))]
     #[test]
     fn test_cycle_every_cmesh_to_end() {
-        let samples_path = PathBuf::from("../../samples/old/meshes_extracted");
+        let samples_path = PathBuf::from("../../samples/meshes_extracted");
 
         let mut num_failed = 0;
         let mut num_tested = 0;

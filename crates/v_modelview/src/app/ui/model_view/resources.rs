@@ -70,7 +70,7 @@ impl StaticMeshResource {
         let shadow_lods = solid::shadow_lods(device, smesh);
 
         let wframe_pipeline = wireframe::wframe_pipeline(render_state);
-        let bbox_vbuf = wireframe::bbox_vbuf(&smesh.mesh_header.bbox, device);
+        let bbox_vbuf = wireframe::bbox_vbuf(&smesh.lod_header.bbox, device);
         let axis_vbuf = wireframe::axis_vbuf(device);
 
         Self {

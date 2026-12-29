@@ -6,8 +6,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+mod geometry;
 mod light_block;
 
+pub use geometry::*;
 pub use light_block::*;
 
 use crate::Vector;
@@ -42,6 +44,11 @@ pub struct Chunk {
 }
 
 impl Chunk {
+    pub fn static_geometry(&self) -> Result<ChunkGeometry, VolitionError> {
+        let (geometry, _) = ChunkGeometry::from_bytes(&self.static_geom, 0)?;
+        Ok(geometry)
+    }
+
     pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
         let header = ChunkHeader::from_bytes(buf)?;
 

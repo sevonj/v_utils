@@ -17,6 +17,28 @@ pub const V_ATTR_FLAG_BONES: u8 = 1;
 pub const V_ATTR_FLAG_NORMAL: u8 = 2;
 pub const V_ATTR_FLAG_UNK: u8 = 4; // maybe morph
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i16)]
+pub enum MeshBufferType {
+    Gpu = 0,
+    Cpu = 7,
+}
+
+impl TryFrom<i16> for MeshBufferType {
+    type Error = VolitionError;
+
+    fn try_from(value: i16) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Gpu),
+            7 => Ok(Self::Cpu),
+            _ => Err(VolitionError::UnexpectedValue {
+                desc: "MeshBuffer::mesh_type must be 0 or 7",
+                got: value as i32,
+            }),
+        }
+    }
+}
+
 /// Rearranged for editability.
 #[derive(Debug, Clone)]
 pub struct LodMeshData {
@@ -38,13 +60,12 @@ pub struct LodMeshData {
 
 /// 1:1 from disk
 /// Model with multiple lods
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[repr(C)]
 pub struct LodMeshHeader {
     pub bbox: AABB,
     pub flags: i32,
     pub num_lods: u32,
-    /// Always -1
     pub ptr_geometry: i32,
     /// -1 if shadows, 0 if no shadows
     pub ptr_shadow_geometry: i32,
@@ -56,45 +77,12 @@ impl LodMeshHeader {
     pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
         check_fits_buf::<Self>(buf)?;
 
-        let num_lods = read_u32_le(buf, 0x1c);
-        if num_lods > MAX_LODS {
-            return Err(VolitionError::ValueTooHigh {
-                field: "MeshHeader::num_lods",
-                max: MAX_LODS as usize,
-                got: num_lods as usize,
-            });
-        }
-
-        if num_lods == 0 {
-            return Err(VolitionError::UnexpectedValue {
-                desc: "MeshHeader::num_lods cannot be zero",
-                got: num_lods as i32,
-            });
-        }
-
-        let ptr_geometry = read_i32_le(buf, 0x20);
-        if ptr_geometry != -1 {
-            return Err(VolitionError::ExpectedExactValue {
-                field: "MeshHeader::ptr_geometry",
-                expected: -1,
-                got: ptr_geometry,
-            });
-        }
-
-        let ptr_shadow_geometry = read_i32_le(buf, 0x24);
-        if ![0, -1].contains(&ptr_shadow_geometry) {
-            return Err(VolitionError::UnexpectedValue {
-                desc: "MeshHeader::ptr_shadow_geometry should be either -1 or 0",
-                got: ptr_shadow_geometry,
-            });
-        }
-
         Ok(Self {
             bbox: AABB::from_bytes(buf)?,
             flags: read_i32_le(buf, 0x18),
-            num_lods,
-            ptr_geometry,
-            ptr_shadow_geometry,
+            num_lods: read_u32_le(buf, 0x1c),
+            ptr_geometry: read_i32_le(buf, 0x20),
+            ptr_shadow_geometry: read_i32_le(buf, 0x24),
         })
     }
 
@@ -112,69 +100,42 @@ impl LodMeshHeader {
         self.ptr_shadow_geometry == -1
     }
 
-    /// Returns (render_data, shadow_data, end_offset).
-    pub fn read_headers_and_surfaces(
+    #[allow(clippy::type_complexity)]
+    /// Returns (mesh_headers, shadow_mesh_headers, end_offset).
+    pub fn read_headers(
         &self,
         buf: &[u8],
         start_offset: usize,
-    ) -> Result<
-        (
-            Vec<(MeshHeader, Vec<Surface>)>,
-            Vec<Option<(MeshHeader, Vec<Surface>)>>,
-            usize,
-        ),
-        VolitionError,
-    > {
+    ) -> Result<(Vec<MeshHeader>, Option<Vec<MeshHeader>>, usize), VolitionError> {
         let mut offset = aligned(start_offset, 16);
         let num_lods = self.num_lods as usize;
 
-        let mut render_headers = Vec::with_capacity(num_lods);
+        let mut mesh_headers = Vec::with_capacity(num_lods);
         for _ in 0..num_lods {
-            render_headers.push(MeshHeader::from_bytes(&buf[offset..])?);
-            offset += MeshHeader::SIZE;
+            let header =
+                MeshHeader::from_bytes(take(buf, &mut offset, MeshHeader::SIZE, "MeshHeader")?)?;
+
+            mesh_headers.push(header);
         }
 
         let shadow_headers = if self.has_shadow_meshes() {
             let mut headers = Vec::with_capacity(num_lods);
             for _ in 0..num_lods {
-                headers.push(Some(MeshHeader::from_bytes(&buf[offset..])?));
-                offset += MeshHeader::SIZE;
+                let header = MeshHeader::from_bytes(take(
+                    buf,
+                    &mut offset,
+                    MeshHeader::SIZE,
+                    "MeshHeader",
+                )?)?;
+
+                headers.push(header);
             }
-            headers
+            Some(headers)
         } else {
-            vec![None; num_lods]
+            None
         };
 
-        let mut ret_render = Vec::with_capacity(num_lods);
-        let mut ret_shadow = Vec::with_capacity(num_lods);
-
-        for (ghead, chead) in render_headers.into_iter().zip(shadow_headers) {
-            let g_surfs = ghead.read_surfaces(buf, offset)?;
-            offset += ghead.num_surfaces as usize * Surface::SIZE;
-            let g = (ghead, g_surfs);
-
-            let c = if let Some(header) = chead {
-                let surfaces = header.read_surfaces(buf, offset)?;
-                offset += header.num_surfaces as usize * Surface::SIZE;
-                for surf in &surfaces {
-                    if surf.vbuf != 0 {
-                        return Err(VolitionError::ExpectedExactValue {
-                            field: "Surface::vbuf (shadow mesh)",
-                            expected: 0,
-                            got: surf.vbuf as i32,
-                        });
-                    }
-                }
-                Some((header, surfaces))
-            } else {
-                None
-            };
-
-            ret_render.push(g);
-            ret_shadow.push(c);
-        }
-
-        Ok((ret_render, ret_shadow, offset))
+        Ok((mesh_headers, shadow_headers, offset))
     }
 
     /// Reads index/vertex buffers from buf
@@ -183,23 +144,35 @@ impl LodMeshHeader {
         &self,
         buf: &[u8],
         start_offset: usize,
-        render: Vec<(MeshHeader, Vec<Surface>)>,
-        shadow: Vec<Option<(MeshHeader, Vec<Surface>)>>,
+        mesh_headers: Vec<MeshHeader>,
+        mesh_surfaces: Vec<Vec<Surface>>,
+        shadow_headers: Option<Vec<MeshHeader>>,
+        shadow_surfaces: Option<Vec<Vec<Surface>>>,
     ) -> Result<(Vec<LodMeshData>, usize), VolitionError> {
         let mut offset = start_offset;
         let num_lods = self.num_lods as usize;
         let mut meshes: Vec<LodMeshData> = Vec::with_capacity(num_lods);
 
-        for (gdata, cdata) in render.into_iter().zip(shadow) {
-            let mesh = {
-                let (surface_header, surfaces) = gdata;
+        assert_eq!(mesh_headers.len(), mesh_surfaces.len());
+        assert_eq!(shadow_headers.is_some(), shadow_surfaces.is_some());
+        if let Some(shadheds) = &shadow_surfaces {
+            assert_eq!(shadheds.len(), mesh_headers.len());
+            assert_eq!(shadheds.len(), shadow_surfaces.as_ref().unwrap().len());
+        }
 
+        let mut mesh_headers = mesh_headers.into_iter();
+        let mut mesh_surfaces = mesh_surfaces.into_iter();
+        let mut shadow_headers = shadow_headers.map(Vec::into_iter);
+        let mut shadow_surfaces = shadow_surfaces.map(Vec::into_iter);
+
+        for _ in 0..mesh_headers.len() {
+            let mesh = {
                 offset = aligned(offset, 4);
                 let index_header = IndexBuffer::from_bytes(&buf[offset..])?;
                 let num_vertex_buffers = index_header.num_vertex_buffers as usize;
                 offset += IndexBuffer::SIZE;
 
-                if index_header.mesh_type != 0 {
+                if index_header.mesh_type != MeshBufferType::Gpu as i16 {
                     return Err(VolitionError::ExpectedExactValue {
                         field: "MeshData::mesh_type",
                         expected: 0,
@@ -214,14 +187,15 @@ impl LodMeshHeader {
                 }
 
                 Mesh {
-                    header: surface_header,
-                    surfaces,
+                    header: mesh_headers.next().unwrap(),
+                    surfaces: mesh_surfaces.next().unwrap(),
                     index_header,
                     vertex_headers,
                 }
             };
 
-            let shadow_mesh = if let Some((surface_header, surfaces)) = cdata {
+            let shadow_mesh = if let Some(shadow_headers) = shadow_headers.as_mut() {
+                let shadow_surfaces = shadow_surfaces.as_mut().unwrap();
                 offset = aligned(offset, 4);
                 let index_header = IndexBuffer::from_bytes(&buf[offset..])?;
 
@@ -236,7 +210,7 @@ impl LodMeshHeader {
 
                 offset += IndexBuffer::SIZE;
 
-                if index_header.mesh_type != 7 {
+                if index_header.mesh_type != MeshBufferType::Cpu as i16 {
                     return Err(VolitionError::ExpectedExactValue {
                         field: "MeshData::mesh_type (shadow mesh)",
                         expected: 7,
@@ -275,8 +249,8 @@ impl LodMeshHeader {
                 }
 
                 Some(Mesh {
-                    header: surface_header,
-                    surfaces,
+                    header: shadow_headers.next().unwrap(),
+                    surfaces: shadow_surfaces.next().unwrap(),
                     index_header,
                     vertex_headers,
                 })
@@ -687,16 +661,13 @@ pub struct Mesh {
 }
 
 /// 1:1 from disk
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[repr(C)]
 pub struct MeshHeader {
-    pub unk_00: i16,
+    pub flags: i16,
     pub num_surfaces: u16,
-    /// Always -1
     pub ptr_04: i32,
-    /// Always 0 | -1
     pub ptr_08: i32,
-    /// Always 0
     pub unk_0c: i32,
 }
 
@@ -715,56 +686,38 @@ impl MeshHeader {
             });
         }
 
-        let ptr_04 = read_i32_le(buf, 0x4);
-        if ptr_04 != -1 {
-            return Err(VolitionError::ExpectedExactValue {
-                field: "GeometryHeader::unk_04",
-                expected: -1,
-                got: ptr_04,
-            });
-        }
-
-        let ptr_08 = read_i32_le(buf, 0x8);
-        if ![0, -1].contains(&ptr_08) {
-            return Err(VolitionError::UnexpectedValue {
-                desc: "GeometryHeader::unk_08  should be either -1 or 0",
-                got: ptr_08,
-            });
-        }
-
-        let unk_0c = read_i32_le(buf, 0xc);
-        if unk_0c != 0 {
-            return Err(VolitionError::ExpectedExactValue {
-                field: "GeometryHeader::unk_0c",
-                expected: 0,
-                got: unk_0c,
-            });
-        }
-
         Ok(Self {
-            unk_00: read_i16_le(buf, 0x0),
+            flags: read_i16_le(buf, 0x0),
             num_surfaces,
-            ptr_04,
-            ptr_08,
-            unk_0c,
+            ptr_04: read_i32_le(buf, 0x4),
+            ptr_08: read_i32_le(buf, 0x8),
+            unk_0c: read_i32_le(buf, 0xc),
         })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(Self::SIZE);
-        bytes.extend_from_slice(&self.unk_00.to_le_bytes());
+        bytes.extend_from_slice(&self.flags.to_le_bytes());
         bytes.extend_from_slice(&self.num_surfaces.to_le_bytes());
-        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
-        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
-        bytes.extend_from_slice(&0_i32.to_le_bytes());
+        bytes.extend_from_slice(&self.ptr_04.to_le_bytes());
+        bytes.extend_from_slice(&self.ptr_08.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_0c.to_le_bytes());
         bytes
     }
 
-    pub fn read_surfaces(&self, buf: &[u8], offset: usize) -> Result<Vec<Surface>, VolitionError> {
-        let num_surfaces = self.num_surfaces as usize;
-        let mut surfaces = Vec::with_capacity(num_surfaces);
-        for i in 0..num_surfaces {
-            surfaces.push(Surface::from_bytes(&buf[offset + i * Surface::SIZE..])?);
+    pub(crate) fn read_surfaces(
+        &self,
+        buf: &[u8],
+        offset: &mut usize,
+    ) -> Result<Vec<Surface>, VolitionError> {
+        let mut surfaces = Vec::with_capacity(self.num_surfaces as usize);
+        for _ in 0..self.num_surfaces {
+            surfaces.push(Surface::from_bytes(take(
+                buf,
+                offset,
+                Surface::SIZE,
+                "MeshHeader::read_surfaces",
+            )?)?);
         }
         Ok(surfaces)
     }
@@ -826,6 +779,10 @@ pub struct IndexBuffer {
 
 impl IndexBuffer {
     pub const SIZE: usize = 0x14;
+
+    pub fn buffer_type(&self) -> Result<MeshBufferType, VolitionError> {
+        MeshBufferType::try_from(self.mesh_type)
+    }
 
     pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
         check_fits_buf::<Self>(buf)?;
@@ -1024,26 +981,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_lod_mesh_header_cycle_bytes() {
-        let mut buf = vec![];
-
-        buf.extend_from_slice(&3.0_f32.to_le_bytes()); // aabb
-        buf.extend_from_slice(&4.0_f32.to_le_bytes());
-        buf.extend_from_slice(&5.0_f32.to_le_bytes());
-        buf.extend_from_slice(&7.0_f32.to_le_bytes());
-        buf.extend_from_slice(&8.0_f32.to_le_bytes());
-        buf.extend_from_slice(&9.0_f32.to_le_bytes());
-
-        buf.extend_from_slice(&0_i32.to_le_bytes()); // flags
-        buf.extend_from_slice(&4_i32.to_le_bytes()); // num_lods
-        buf.extend_from_slice(&(-1_i32).to_le_bytes()); // ptr_geom
-        buf.extend_from_slice(&(-1_i32).to_le_bytes()); // ptr_shadow
-
-        let hed = LodMeshHeader::from_bytes(&buf).unwrap();
-        assert_eq!(buf, hed.to_bytes());
-    }
-
-    #[test]
     fn test_mesh_header_cycle_bytes() {
         let mut buf = vec![];
 
@@ -1084,6 +1021,13 @@ mod tests {
 
         let hed = IndexBuffer::from_bytes(&buf).unwrap();
         assert_eq!(buf, hed.to_bytes());
+    }
+
+    #[test]
+    fn test_mesh_buffer_type() {
+        assert_eq!(MeshBufferType::try_from(0).unwrap(), MeshBufferType::Gpu);
+        assert_eq!(MeshBufferType::try_from(7).unwrap(), MeshBufferType::Cpu);
+        assert!(MeshBufferType::try_from(1).is_err());
     }
 
     #[test]

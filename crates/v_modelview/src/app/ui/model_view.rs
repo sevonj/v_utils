@@ -96,7 +96,7 @@ impl ModelView {
             show_bbox: true,
             show_origin: false,
             visible_lod: 0,
-            num_lods: smesh.mesh_header.num_lods as usize,
+            num_lods: smesh.lod_header.num_lods as usize,
         }
     }
 
@@ -126,7 +126,7 @@ impl ModelView {
         let model = Mat4::from_rotation_y(self.angle_y);
         let light = Vec3::new(1.0, -1.0, 1.0);
 
-        if model_data.smesh.mesh_header.has_shadow_meshes() {
+        if model_data.smesh.lod_header.has_shadow_meshes() {
             ui.painter().add(egui_wgpu::Callback::new_paint_callback(
                 rect,
                 StaticMeshCallback {
@@ -322,7 +322,7 @@ impl ModelView {
                         }
                     }
                     ViewMode::Shadow => {
-                        if !model_data.smesh.mesh_header.has_shadow_meshes() {
+                        if !model_data.smesh.lod_header.has_shadow_meshes() {
                             ui.add(StatusPage::new(
                                 "Model Has No Shadow Mesh",
                                 "Nothing to show",

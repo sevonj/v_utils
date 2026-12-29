@@ -251,10 +251,10 @@ mod tests {
     #[test]
     fn test_cycle_every_light_block() {
         let samples_paths = [
-            PathBuf::from("../../samples/old/chunks1_extracted"),
-            PathBuf::from("../../samples/old/chunks2_extracted"),
-            PathBuf::from("../../samples/old/chunks3_extracted"),
-            PathBuf::from("../../samples/old/city_load_extracted"),
+            PathBuf::from("../../samples/chunks1_extracted"),
+            PathBuf::from("../../samples/chunks2_extracted"),
+            PathBuf::from("../../samples/chunks3_extracted"),
+            PathBuf::from("../../samples/city_load_extracted"),
         ];
 
         let mut num_failed = 0;
