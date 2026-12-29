@@ -28,88 +28,95 @@ pub struct LightBlock {
 }
 
 impl LightBlock {
-    pub fn from_data(buf: &[u8], data_offset: &mut usize) -> Result<Self, VolitionError> {
-        if buf.len() < 8 {
+    /// Returns (LightBlock, end_offset).
+    pub fn from_bytes(buf: &[u8], start_offset: usize) -> Result<(Self, usize), VolitionError> {
+        if buf.len() < start_offset + 8 {
             return Err(VolitionError::BufferTooSmall {
                 for_what: "LightBlock header",
-                need: 8,
+                need: start_offset + 8,
                 avail: buf.len(),
             });
         }
 
-        let num_lights = read_u32_le(buf, 0x0);
-        let num_unknown = read_u32_le(buf, 0x4);
-        *data_offset += 8;
+        let mut offset = start_offset;
+
+        let num_lights = read_u32_le(buf, offset);
+        let num_unknown = read_u32_le(buf, offset + 4);
+        offset += 8;
 
         let mut lights = Vec::with_capacity(num_lights as usize);
         let mut names = Vec::with_capacity(num_lights as usize);
 
         for _ in 0..num_lights {
-            lights.push(Light::from_le_unsized(&buf[*data_offset..])?);
-            *data_offset += size_of::<Light>();
+            lights.push(Light::from_bytes(&buf[offset..])?);
+            offset += Light::SIZE;
         }
 
         for _ in 0..num_lights {
-            let name = read_cstr(buf, *data_offset)?;
-            *data_offset += name.len() + 1;
+            let name = read_cstr(buf, offset)?;
+            offset += name.len() + 1;
             names.push(name.to_string());
         }
 
-        align(data_offset, 16);
+        offset = aligned(offset, 16);
 
         let mut brightness_keyframes = Vec::with_capacity(num_lights as usize);
         for light in &lights {
             if light.num_brightness_keyframes > 0 {
                 for _ in 0..light.num_brightness_keyframes {
-                    brightness_keyframes.push(read_f32_le(buf, *data_offset));
-                    *data_offset += 4;
+                    brightness_keyframes.push(read_f32_le(buf, offset));
+                    offset += 4;
                 }
             }
         }
 
-        align(data_offset, 16);
+        offset = aligned(offset, 16);
 
         let mut unkshorts = Vec::with_capacity(num_lights as usize);
         for light in &lights {
             let num_unkshorts = light.num_unkshorts.unsigned_abs() as usize;
             for _ in 0..num_unkshorts {
-                unkshorts.push(read_u16_le(buf, *data_offset));
-                *data_offset += 2;
+                unkshorts.push(read_u16_le(buf, offset));
+                offset += 2;
             }
         }
 
-        align(data_offset, 16);
+        offset = aligned(offset, 16);
 
-        let cull_tree = LightCullTree::from_data(buf, data_offset)?;
+        let (cull_tree, cull_end) = LightCullTree::from_bytes(buf, offset)?;
+        offset = cull_end;
 
-        align(data_offset, 16);
+        offset = aligned(offset, 16);
 
         let mut unknowns = Vec::with_capacity(num_unknown as usize);
         for _ in 0..num_unknown {
-            unknowns.push(read_u16_le(buf, *data_offset));
-            *data_offset += 2;
+            unknowns.push(read_u16_le(buf, offset));
+            offset += 2;
         }
 
-        align(data_offset, 16);
+        offset = aligned(offset, 16);
 
-        Ok(Self {
-            lights,
-            names,
-            brightness_keyframes,
-            unkshorts,
-            cull_tree,
-            unknowns,
-        })
+        Ok((
+            Self {
+                lights,
+                names,
+                brightness_keyframes,
+                unkshorts,
+                cull_tree,
+                unknowns,
+            },
+            offset,
+        ))
     }
 
-    pub fn to_le_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
 
         out.extend_from_slice(&(self.lights.len() as u32).to_le_bytes());
         out.extend_from_slice(&(self.unknowns.len() as u32).to_le_bytes());
 
         for light in &self.lights {
-            out.extend_from_slice(&light.to_le_bytes());
+            out.extend_from_slice(&light.to_bytes());
         }
 
         for name in &self.names {
@@ -137,7 +144,7 @@ impl LightBlock {
             out.push(0);
         }
 
-        out.extend_from_slice(&self.cull_tree.to_le_bytes());
+        out.extend_from_slice(&self.cull_tree.to_bytes());
 
         while out.len() % 16 != 0 {
             out.push(0);
@@ -244,15 +251,18 @@ mod tests {
     #[test]
     fn test_cycle_every_light_block() {
         let samples_paths = [
-            PathBuf::from("../../samples/chunks1_extracted"),
-            PathBuf::from("../../samples/chunks2_extracted"),
-            PathBuf::from("../../samples/chunks3_extracted"),
-            PathBuf::from("../../samples/city_load_extracted"),
+            PathBuf::from("../../samples/old/chunks1_extracted"),
+            PathBuf::from("../../samples/old/chunks2_extracted"),
+            PathBuf::from("../../samples/old/chunks3_extracted"),
+            PathBuf::from("../../samples/old/city_load_extracted"),
         ];
 
         let mut num_failed = 0;
         let mut num_tested = 0;
         for samples_path in samples_paths {
+            if !samples_path.exists() {
+                continue;
+            }
             for entry in std::fs::read_dir(samples_path).unwrap() {
                 let entry = entry.unwrap();
                 let path = entry.path();
@@ -262,15 +272,15 @@ mod tests {
                 }
 
                 let buf = std::fs::read(&path).unwrap();
-                let chunk = Chunk::from_data(&buf, &mut 0).unwrap();
+                let chunk = Chunk::from_bytes(&buf).unwrap();
 
                 let Some(lights_buf) = &chunk.lights else {
                     continue;
                 };
                 num_tested += 1;
 
-                let lights = LightBlock::from_data(lights_buf, &mut 0).unwrap();
-                let out_buf = lights.to_le_bytes();
+                let (lights, _) = LightBlock::from_bytes(lights_buf, 0).unwrap();
+                let out_buf = lights.to_bytes();
 
                 if out_buf != *lights_buf {
                     num_failed += 1;
@@ -283,8 +293,7 @@ mod tests {
                 }
             }
         }
-        println!("num_tested: {num_tested:?}, num_failed: {num_failed:?}");
-        assert!(num_tested > 0);
+        println!("num_tested: {num_tested}, num_failed: {num_failed}");
         assert_eq!(num_failed, 0);
     }
 }

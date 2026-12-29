@@ -51,12 +51,10 @@ impl Vector {
         z: 0.0,
     };
 
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
-        check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
+    pub const SIZE: usize = 0x0c;
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        check_fits_buf::<Self>(buf)?;
         Ok(Self {
             x: read_f32_le(buf, 0x0),
             y: read_f32_le(buf, 0x4),
@@ -64,11 +62,11 @@ impl Vector {
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x0..0x4].copy_from_slice(&self.x.to_le_bytes());
-        bytes[0x4..0x8].copy_from_slice(&self.y.to_le_bytes());
-        bytes[0x8..0xc].copy_from_slice(&self.z.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.x.to_le_bytes());
+        bytes.extend_from_slice(&self.y.to_le_bytes());
+        bytes.extend_from_slice(&self.z.to_le_bytes());
         bytes
     }
 
@@ -198,16 +196,16 @@ mod tests {
 
     #[test]
     fn test_vector_size() {
-        assert_eq!(size_of::<Vector>(), 0x0c);
+        assert_eq!(size_of::<Vector>(), Vector::SIZE);
     }
 
     #[test]
-    fn test_aabb_cycle_bytes() {
+    fn test_vector_cycle_bytes() {
         let mut buf = vec![];
         buf.extend_from_slice(&3.0_f32.to_le_bytes());
         buf.extend_from_slice(&4.0_f32.to_le_bytes());
         buf.extend_from_slice(&5.0_f32.to_le_bytes());
-        let vec = Vector::from_le_unsized(&buf).unwrap();
-        assert_eq!(buf, vec.to_le_bytes());
+        let vec = Vector::from_bytes(&buf).unwrap();
+        assert_eq!(buf, vec.to_bytes());
     }
 }

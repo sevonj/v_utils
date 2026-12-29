@@ -124,7 +124,8 @@ impl VModelViewer {
         };
 
         let mut cw = BufWriter::new(cpu_file);
-        if let Err(e) = model_data.smesh.write(&mut cw, &mut 0) {
+        let smesh_bytes = model_data.smesh.to_bytes();
+        if let Err(e) = cw.write_all(&smesh_bytes) {
             self.state.logger.log(e);
             return;
         }
@@ -212,11 +213,10 @@ impl VModelViewer {
         self.state.logger.log(format!("Opening {file_path:?}"));
 
         let buf = std::fs::read(&file_path)?;
-        let mut offset = 0;
-        let smesh = match StaticMesh::from_data(&buf, &mut offset) {
+        let smesh = match StaticMesh::from_bytes(&buf) {
             Ok(smesh) => smesh,
             Err(e) => {
-                println!("{file_path:?} off: {offset:#X?}");
+                println!("{file_path:?}");
                 return Err(e);
             }
         };

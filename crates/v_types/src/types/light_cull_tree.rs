@@ -22,25 +22,28 @@ pub struct LightCullTree {
 }
 
 impl LightCullTree {
-    pub fn from_data(buf: &[u8], data_offset: &mut usize) -> Result<Self, VolitionError> {
-        let num_regions = read_u32_le(buf, *data_offset);
-        *data_offset += 4;
+    /// Returns (LightCullTree, end_offset).
+    pub fn from_bytes(buf: &[u8], start_offset: usize) -> Result<(Self, usize), VolitionError> {
+        let mut offset = start_offset;
 
-        *data_offset += 4; // unused / pad
+        let num_regions = read_u32_le(buf, offset);
+        offset += 4;
 
-        let num_indices = read_u32_le(buf, *data_offset);
-        *data_offset += 4;
+        offset += 4; // unused / pad
 
-        *data_offset += 4; // unused / pad
+        let num_indices = read_u32_le(buf, offset);
+        offset += 4;
+
+        offset += 4; // unused / pad
 
         let mut nodes = Vec::with_capacity(num_regions as usize);
         for _ in 0..num_regions {
-            let data = try_read_bytes::<48>(buf, *data_offset)?;
-            *data_offset += 48;
+            let data = try_read_bytes::<48>(buf, offset)?;
+            offset += 48;
             nodes.push(LightCullNode {
-                bounds_min: Vector::from_le_unsized(&data)?,
+                bounds_min: Vector::from_bytes(&data)?,
                 num_lights: read_u32_le(&data, 0xc),
-                bounds_max: Vector::from_le_unsized(&data[0x10..])?,
+                bounds_max: Vector::from_bytes(&data[0x10..])?,
                 idx_first: read_u32_le(&data, 0x1c),
                 unused_0x20: read_i32_le(&data, 0x20),
                 unused_0x24: read_i32_le(&data, 0x24),
@@ -51,14 +54,14 @@ impl LightCullTree {
 
         let mut indices = Vec::with_capacity(num_indices as usize);
         for _ in 0..num_indices {
-            indices.push(read_u16_le(buf, *data_offset));
-            *data_offset += 2;
+            indices.push(read_u16_le(buf, offset));
+            offset += 2;
         }
 
-        Ok(Self { nodes, indices })
+        Ok((Self { nodes, indices }, offset))
     }
 
-    pub fn to_le_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
 
         out.extend_from_slice(&(self.nodes.len() as u32).to_le_bytes());
@@ -67,9 +70,9 @@ impl LightCullTree {
         out.extend_from_slice(&0_u32.to_le_bytes());
 
         for region in &self.nodes {
-            out.extend_from_slice(&region.bounds_min.to_le_bytes());
+            out.extend_from_slice(&region.bounds_min.to_bytes());
             out.extend_from_slice(&region.num_lights.to_le_bytes());
-            out.extend_from_slice(&region.bounds_max.to_le_bytes());
+            out.extend_from_slice(&region.bounds_max.to_bytes());
             out.extend_from_slice(&region.idx_first.to_le_bytes());
             out.extend_from_slice(&region.unused_0x20.to_le_bytes());
             out.extend_from_slice(&region.unused_0x24.to_le_bytes());

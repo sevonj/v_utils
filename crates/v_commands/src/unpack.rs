@@ -25,7 +25,7 @@ pub fn unpack(input_file: PathBuf, output_dir: Option<PathBuf>) -> Result<(), Vo
     let _ = std::fs::remove_dir_all(&out_dir);
     std::fs::create_dir_all(&out_dir).unwrap();
 
-    let packfile = Packfile::from_data(&buf).unwrap();
+    let packfile = Packfile::from_bytes(&buf).unwrap();
 
     let entries = packfile.read_entries(&buf).unwrap();
     let filenames = packfile.read_filenames(&buf, &entries).unwrap();

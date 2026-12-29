@@ -20,12 +20,10 @@ pub struct Quaternion {
 }
 
 impl Quaternion {
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
-        check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
+    pub const SIZE: usize = 0x10;
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        check_fits_buf::<Self>(buf)?;
         Ok(Self {
             x: read_f32_le(buf, 0x0),
             y: read_f32_le(buf, 0x4),
@@ -34,12 +32,12 @@ impl Quaternion {
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x0..0x04].copy_from_slice(&self.x.to_le_bytes());
-        bytes[0x4..0x08].copy_from_slice(&self.y.to_le_bytes());
-        bytes[0x8..0x0c].copy_from_slice(&self.z.to_le_bytes());
-        bytes[0xc..0x10].copy_from_slice(&self.w.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.x.to_le_bytes());
+        bytes.extend_from_slice(&self.y.to_le_bytes());
+        bytes.extend_from_slice(&self.z.to_le_bytes());
+        bytes.extend_from_slice(&self.w.to_le_bytes());
         bytes
     }
 
@@ -56,7 +54,7 @@ mod tests {
 
     #[test]
     fn test_quat_size() {
-        assert_eq!(size_of::<Quaternion>(), 0x10);
+        assert_eq!(size_of::<Quaternion>(), Quaternion::SIZE);
     }
 
     #[test]
@@ -66,7 +64,7 @@ mod tests {
         buf.extend_from_slice(&4.0_f32.to_le_bytes());
         buf.extend_from_slice(&5.0_f32.to_le_bytes());
         buf.extend_from_slice(&7.0_f32.to_le_bytes());
-        let quat = Quaternion::from_le_unsized(&buf).unwrap();
-        assert_eq!(buf, quat.to_le_bytes());
+        let quat = Quaternion::from_bytes(&buf).unwrap();
+        assert_eq!(buf, quat.to_bytes());
     }
 }

@@ -42,7 +42,7 @@ fn main() {
     match args.command {
         Commands::Break { input, output } => {
             let buf = std::fs::read(&input).expect("Failed to read input file");
-            let chunk = Chunk::from_data(&buf, &mut 0).expect("Failed to parse chunk");
+            let chunk = Chunk::from_bytes(&buf).expect("Failed to parse chunk");
 
             let out_dir = output.unwrap_or_else(|| {
                 let stem = input.file_stem().unwrap().to_str().unwrap();

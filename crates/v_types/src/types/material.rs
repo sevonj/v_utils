@@ -7,7 +7,6 @@
  */
 
 use std::collections::HashSet;
-use std::io::Write;
 
 use crate::VolitionError;
 use crate::util::*;
@@ -26,9 +25,12 @@ pub struct MaterialsDeserialized {
 }
 
 impl MaterialsDeserialized {
-    pub fn from_data(buf: &[u8], data_offset: &mut usize) -> Result<Self, VolitionError> {
-        let material_block = MaterialsHeader::from_le_unsized(&buf[*data_offset..])?;
-        *data_offset += size_of::<MaterialsHeader>();
+    /// Returns (MaterialsDeserialized, end_offset).
+    pub fn from_bytes(buf: &[u8], start_offset: usize) -> Result<(Self, usize), VolitionError> {
+        let mut offset = aligned(start_offset, 4);
+
+        let material_block = MaterialsHeader::from_bytes(&buf[offset..])?;
+        offset += MaterialsHeader::SIZE;
 
         let num_materials = material_block.num_materials as usize;
         let num_mat_consts = material_block.num_const_floats as usize;
@@ -36,8 +38,8 @@ impl MaterialsDeserialized {
 
         let mut material_headers = Vec::with_capacity(num_materials);
         for _ in 0..num_materials {
-            material_headers.push(Material::from_le_unsized(&buf[*data_offset..])?);
-            *data_offset += size_of::<Material>();
+            material_headers.push(Material::from_bytes(&buf[offset..])?);
+            offset += Material::SIZE;
         }
         let mut material_ids = HashSet::new();
         for head in &material_headers {
@@ -50,20 +52,20 @@ impl MaterialsDeserialized {
             .collect();
 
         for (material, mat_header) in materials.iter_mut().zip(&material_headers) {
-            align(data_offset, 4);
+            offset = aligned(offset, 4);
             for _ in 0..mat_header.num_unknown1 {
                 material
                     .unknown1s
-                    .push(MaterialUnknown1::from_le_unsized(&buf[*data_offset..])?);
-                *data_offset += size_of::<MaterialUnknown1>();
+                    .push(MaterialUnknown1::from_bytes(&buf[offset..])?);
+                offset += MaterialUnknown1::SIZE;
             }
         }
 
-        align(data_offset, 4);
+        offset = aligned(offset, 4);
 
         let mut mat_const_headers = Vec::with_capacity(num_materials);
         for _ in 0..num_materials {
-            let a = MaterialConstHeader::from_le_unsized(&buf[*data_offset..])?;
+            let a = MaterialConstHeader::from_bytes(&buf[offset..])?;
             if !a.num_floats.is_multiple_of(4) {
                 return Err(VolitionError::UnexpectedValue {
                     desc: "MaterialConstHeader::num_floats isn't a multiple of 4",
@@ -76,9 +78,9 @@ impl MaterialsDeserialized {
                     got: a.first_float as i32,
                 });
             }
-            *data_offset += size_of::<MaterialConstHeader>();
+            offset += MaterialConstHeader::SIZE;
 
-            let b = MaterialConstHeader::from_le_unsized(&buf[*data_offset..])?;
+            let b = MaterialConstHeader::from_bytes(&buf[offset..])?;
             if !b.num_floats.is_multiple_of(4) {
                 return Err(VolitionError::UnexpectedValue {
                     desc: "MaterialConstHeader::num_floats isn't a multiple of 4",
@@ -91,13 +93,13 @@ impl MaterialsDeserialized {
                     got: b.first_float as i32,
                 });
             }
-            *data_offset += size_of::<MaterialConstHeader>();
+            offset += MaterialConstHeader::SIZE;
             mat_const_headers.push((a, b));
         }
 
-        align(data_offset, 16);
+        offset = aligned(offset, 16);
 
-        let off_consts = *data_offset;
+        let off_consts = offset;
         let end_consts = off_consts + num_mat_consts * 4;
 
         for (material, (a, b)) in materials.iter_mut().zip(mat_const_headers.clone()) {
@@ -145,19 +147,19 @@ impl MaterialsDeserialized {
             }
         }
 
-        *data_offset = end_consts;
+        offset = end_consts;
 
         for (material, header) in materials.iter_mut().zip(&material_headers) {
             for i in 0..16 {
-                let entry = MaterialTextureEntry::from_le_unsized(&buf[*data_offset..])?;
+                let entry = MaterialTextureEntry::from_bytes(&buf[offset..])?;
                 if i < header.num_textures && !entry.is_valid() {
-                    let got = read_i32_le(buf, *data_offset);
+                    let got = read_i32_le(buf, offset);
                     return Err(VolitionError::UnexpectedValue {
                         desc: "Found invalid MaterialTextureEntry in used range",
                         got,
                     });
                 } else if i >= header.num_textures && !entry.is_placeholder() {
-                    let got = read_i32_le(buf, *data_offset);
+                    let got = read_i32_le(buf, offset);
                     return Err(VolitionError::UnexpectedValue {
                         desc: "Found non-placeholder MaterialTextureEntry in unused range",
                         got,
@@ -166,13 +168,13 @@ impl MaterialsDeserialized {
                 if i < header.num_textures {
                     material.textures.push(entry);
                 }
-                *data_offset += size_of::<MaterialTextureEntry>();
+                offset += MaterialTextureEntry::SIZE;
             }
         }
 
         let mut unk3_headers = Vec::with_capacity(num_mat_unknown3);
         for _ in 0..num_mat_unknown3 {
-            let unknown3 = MaterialUnknown3::from_le_unsized(&buf[*data_offset..])?;
+            let unknown3 = MaterialUnknown3::from_bytes(&buf[offset..])?;
             if !material_ids.contains(&unknown3.material_id) {
                 return Err(VolitionError::UnexpectedValue {
                     desc: "MaterialUnknown3::material_id not found in materials",
@@ -180,14 +182,14 @@ impl MaterialsDeserialized {
                 });
             }
             unk3_headers.push(unknown3);
-            *data_offset += size_of::<MaterialUnknown3>();
+            offset += MaterialUnknown3::SIZE;
         }
 
         let mut mat_unknown4s = Vec::with_capacity(unk3_headers.len());
         for unk3 in &unk3_headers {
             let mut unk4s = Vec::with_capacity(unk3.num_mat_unk4 as usize);
             for _ in 0..unk3.num_mat_unk4 {
-                let value = read_i32_le(buf, *data_offset);
+                let value = read_i32_le(buf, offset);
                 if value as usize > MAX_UKNOWN4_VALUE {
                     return Err(VolitionError::ValueTooHigh {
                         field: "Material unk4",
@@ -196,7 +198,7 @@ impl MaterialsDeserialized {
                     });
                 }
                 unk4s.push(value);
-                *data_offset += 4;
+                offset += 4;
             }
             mat_unknown4s.push(unk4s);
         }
@@ -207,18 +209,27 @@ impl MaterialsDeserialized {
             .map(|(unk3, unk4s)| MaterialUnknown3Deserialized::new(unk3).with_unknown4s(unk4s))
             .collect::<Vec<_>>();
 
-        Ok(Self {
-            materials,
-            mat_unknown3s,
-        })
+        Ok((
+            Self {
+                materials,
+                mat_unknown3s,
+            },
+            offset,
+        ))
     }
 
-    pub fn write<W: Write>(
-        &self,
-        w: &mut W,
-        data_offset: &mut usize,
-    ) -> Result<(), std::io::Error> {
-        align_pad(w, data_offset, 4)?;
+    pub fn to_bytes(&self, start_offset: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+
+        macro_rules! align_pad {
+            ($align:expr) => {
+                while (start_offset + out.len()) % $align != 0 {
+                    out.push(0);
+                }
+            };
+        }
+
+        align_pad!(4);
 
         let num_const_vectors: usize = self
             .materials
@@ -226,33 +237,28 @@ impl MaterialsDeserialized {
             .map(|mat| mat.const_vecs_a.len() + mat.const_vecs_b.len())
             .sum();
         let num_const_floats: usize = num_const_vectors * 4;
-        let len_const_block = num_const_vectors * size_of::<MaterialConst>();
+        let len_const_block = num_const_vectors * MATERIAL_CONST_SIZE;
 
-        w.write_all(
-            &MaterialsHeader::new(
-                self.materials.len() as u32,
-                num_const_floats as u32,
-                self.mat_unknown3s.len() as u32,
-            )
-            .to_le_bytes(),
-        )?;
-        *data_offset += size_of::<MaterialsHeader>();
+        let header = MaterialsHeader::new(
+            self.materials.len() as u32,
+            num_const_floats as u32,
+            self.mat_unknown3s.len() as u32,
+        );
+        out.extend_from_slice(&header.to_bytes());
 
         for material in &self.materials {
-            w.write_all(&material.to_disk().to_le_bytes())?;
-            *data_offset += size_of::<Material>();
+            out.extend_from_slice(&material.to_disk().to_bytes());
         }
 
         for material in &self.materials {
-            align_pad(w, data_offset, 4)?;
+            align_pad!(4);
             for data in &material.unknown1s {
-                w.write_all(&data.to_le_bytes())?;
-                *data_offset += size_of::<MaterialUnknown1>();
+                out.extend_from_slice(&data.to_bytes());
             }
         }
 
         for material in &self.materials {
-            align_pad(w, data_offset, 4)?;
+            align_pad!(4);
             let num_floats_a = material.const_vecs_a.len() as u32 * 4;
             let num_floats_b = material.const_vecs_b.len() as u32 * 4;
 
@@ -265,19 +271,17 @@ impl MaterialsDeserialized {
                 first_float: material.consts_b_first,
             };
 
-            w.write_all(&a.to_le_bytes())?;
-            *data_offset += size_of::<MaterialConstHeader>();
-            w.write_all(&b.to_le_bytes())?;
-            *data_offset += size_of::<MaterialConstHeader>();
+            out.extend_from_slice(&a.to_bytes());
+            out.extend_from_slice(&b.to_bytes());
         }
 
-        align_pad(w, data_offset, 16)?;
+        align_pad!(16);
 
         let mut consts_buf = vec![0xff; len_const_block];
         for material in &self.materials {
             let a_off = material.consts_a_first as usize * 4;
             for (i, c) in material.const_vecs_a.iter().enumerate() {
-                let off = a_off + i * size_of::<MaterialConst>();
+                let off = a_off + i * MATERIAL_CONST_SIZE;
                 consts_buf[off..(off + 4)].copy_from_slice(&c[0].to_le_bytes());
                 consts_buf[(off + 4)..(off + 8)].copy_from_slice(&c[1].to_le_bytes());
                 consts_buf[(off + 8)..(off + 12)].copy_from_slice(&c[2].to_le_bytes());
@@ -286,7 +290,7 @@ impl MaterialsDeserialized {
 
             let b_off = material.consts_b_first as usize * 4;
             for (i, c) in material.const_vecs_b.iter().enumerate() {
-                let off = b_off + i * size_of::<MaterialConst>();
+                let off = b_off + i * MATERIAL_CONST_SIZE;
                 consts_buf[off..(off + 4)].copy_from_slice(&c[0].to_le_bytes());
                 consts_buf[(off + 4)..(off + 8)].copy_from_slice(&c[1].to_le_bytes());
                 consts_buf[(off + 8)..(off + 12)].copy_from_slice(&c[2].to_le_bytes());
@@ -294,35 +298,27 @@ impl MaterialsDeserialized {
             }
         }
 
-        w.write_all(&consts_buf)?;
-        *data_offset += consts_buf.len();
+        out.extend_from_slice(&consts_buf);
 
         for material in &self.materials {
             for i in 0..16 {
-                w.write_all(
-                    &material
-                        .textures
-                        .get(i)
-                        .unwrap_or(&MaterialTextureEntry::placeholder())
-                        .to_le_bytes(),
-                )?;
-                *data_offset += size_of::<MaterialTextureEntry>();
+                let placeholder = MaterialTextureEntry::placeholder();
+                let entry = material.textures.get(i).unwrap_or(&placeholder);
+                out.extend_from_slice(&entry.to_bytes());
             }
         }
 
         for unk3 in &self.mat_unknown3s {
-            w.write_all(&unk3.to_header().to_le_bytes())?;
-            *data_offset += size_of::<MaterialUnknown3>();
+            out.extend_from_slice(&unk3.to_header().to_bytes());
         }
 
         for unk3 in &self.mat_unknown3s {
             for unk4 in &unk3.unknown4s {
-                w.write_all(&unk4.to_le_bytes())?;
-                *data_offset += 4;
+                out.extend_from_slice(&unk4.to_le_bytes());
             }
         }
 
-        Ok(())
+        out
     }
 }
 
@@ -350,6 +346,8 @@ pub struct MaterialsHeader {
 }
 
 impl MaterialsHeader {
+    pub const SIZE: usize = 0x24;
+
     pub fn new(num_materials: u32, num_const_floats: u32, num_mat_unknown3: u32) -> Self {
         Self {
             num_materials,
@@ -364,12 +362,9 @@ impl MaterialsHeader {
         }
     }
 
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
         check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
         let num_materials = read_u32_le(buf, 0x0);
         if num_materials > MAX_MATERIALS {
             return Err(VolitionError::ValueTooHigh {
@@ -463,17 +458,17 @@ impl MaterialsHeader {
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x00..0x04].copy_from_slice(&self.num_materials.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&0_u32.to_le_bytes());
-        bytes[0x08..0x0c].copy_from_slice(&0_u32.to_le_bytes());
-        bytes[0x0c..0x10].copy_from_slice(&0_u32.to_le_bytes());
-        bytes[0x10..0x14].copy_from_slice(&self.num_const_floats.to_le_bytes());
-        bytes[0x14..0x18].copy_from_slice(&0_u32.to_le_bytes());
-        bytes[0x18..0x1c].copy_from_slice(&0_u32.to_le_bytes());
-        bytes[0x1c..0x20].copy_from_slice(&self.num_mat_unknown3.to_le_bytes());
-        bytes[0x20..0x24].copy_from_slice(&0_u32.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.num_materials.to_le_bytes());
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+        bytes.extend_from_slice(&self.num_const_floats.to_le_bytes());
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+        bytes.extend_from_slice(&self.num_mat_unknown3.to_le_bytes());
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
         bytes
     }
 }
@@ -552,12 +547,11 @@ pub struct Material {
 }
 
 impl Material {
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
-        check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
+    pub const SIZE: usize = 0x18;
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        check_fits_buf::<Self>(buf)?;
+
         let num_unknown1 = read_u16_le(buf, 0xc);
         let ptr_unknown1 = read_i32_le(buf, 0x14);
 
@@ -574,12 +568,6 @@ impl Material {
                 got: ptr_unknown1,
             });
         }
-        /* else if num_unknown == 0 && ptr_14 != 0 {
-            // Sometimes still -1, mostly cmesh
-            // Is the relationship just a coincidence or
-            // do some files get the stuff from elsewhere or what
-            // Does this even matter
-        } */
 
         Ok(Self {
             shader: read_i32_le(buf, 0x0),
@@ -593,16 +581,16 @@ impl Material {
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x00..0x04].copy_from_slice(&self.shader.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&self.id.to_le_bytes());
-        bytes[0x08..0x0c].copy_from_slice(&self.flags.to_le_bytes());
-        bytes[0x0c..0x0e].copy_from_slice(&self.num_unknown1.to_le_bytes());
-        bytes[0x0e..0x10].copy_from_slice(&self.num_textures.to_le_bytes());
-        bytes[0x10..0x12].copy_from_slice(&self.unk_10.to_le_bytes());
-        bytes[0x12..0x14].copy_from_slice(&self.unk_12.to_le_bytes());
-        bytes[0x14..0x18].copy_from_slice(&self.ptr_unknown1.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.shader.to_le_bytes());
+        bytes.extend_from_slice(&self.id.to_le_bytes());
+        bytes.extend_from_slice(&self.flags.to_le_bytes());
+        bytes.extend_from_slice(&self.num_unknown1.to_le_bytes());
+        bytes.extend_from_slice(&self.num_textures.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_10.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_12.to_le_bytes());
+        bytes.extend_from_slice(&self.ptr_unknown1.to_le_bytes());
         bytes
     }
 }
@@ -617,12 +605,10 @@ pub struct MaterialUnknown1 {
 }
 
 impl MaterialUnknown1 {
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
-        check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
+    pub const SIZE: usize = 0x6;
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        check_fits_buf::<Self>(buf)?;
         Ok(Self {
             unk_00: read_i16_le(buf, 0x0),
             unk_02: read_i16_le(buf, 0x2),
@@ -630,17 +616,19 @@ impl MaterialUnknown1 {
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x00..0x02].copy_from_slice(&self.unk_00.to_le_bytes());
-        bytes[0x02..0x04].copy_from_slice(&self.unk_02.to_le_bytes());
-        bytes[0x04..0x06].copy_from_slice(&self.unk_04.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.unk_00.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_02.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_04.to_le_bytes());
         bytes
     }
 }
 
 /// 1:1 from disk
 pub type MaterialConst = [f32; 4];
+
+pub const MATERIAL_CONST_SIZE: usize = 16;
 
 /// 1:1 from disk
 #[derive(Debug, Clone)]
@@ -651,22 +639,20 @@ pub struct MaterialConstHeader {
 }
 
 impl MaterialConstHeader {
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
-        check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
+    pub const SIZE: usize = 0x8;
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        check_fits_buf::<Self>(buf)?;
         Ok(Self {
             num_floats: read_u32_le(buf, 0x0),
             first_float: read_u32_le(buf, 0x4),
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x00..0x04].copy_from_slice(&self.num_floats.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&self.first_float.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.num_floats.to_le_bytes());
+        bytes.extend_from_slice(&self.first_float.to_le_bytes());
         bytes
     }
 }
@@ -682,6 +668,8 @@ pub struct MaterialTextureEntry {
 }
 
 impl MaterialTextureEntry {
+    pub const SIZE: usize = 0x4;
+
     pub const fn is_placeholder(&self) -> bool {
         self.index == -1 && self.flags == -1
     }
@@ -697,22 +685,18 @@ impl MaterialTextureEntry {
         }
     }
 
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
         check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
-
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
         Ok(Self {
             index: read_i16_le(buf, 0x0),
             flags: read_i16_le(buf, 0x2),
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x00..0x02].copy_from_slice(&self.index.to_le_bytes());
-        bytes[0x02..0x04].copy_from_slice(&self.flags.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.index.to_le_bytes());
+        bytes.extend_from_slice(&self.flags.to_le_bytes());
         bytes
     }
 }
@@ -767,12 +751,11 @@ pub struct MaterialUnknown3 {
 }
 
 impl MaterialUnknown3 {
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
-        check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
+    pub const SIZE: usize = 0x10;
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        check_fits_buf::<Self>(buf)?;
+
         let num_mat_unk4 = read_u16_le(buf, 0x8);
         if num_mat_unk4 > MAX_UNKNOWN4S {
             return Err(VolitionError::ValueTooHigh {
@@ -800,13 +783,13 @@ impl MaterialUnknown3 {
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x00..0x04].copy_from_slice(&self.unk_00.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&self.material_id.to_le_bytes());
-        bytes[0x08..0x0a].copy_from_slice(&self.num_mat_unk4.to_le_bytes());
-        bytes[0x0a..0x0c].copy_from_slice(&self.unk_0a.to_le_bytes());
-        bytes[0x0c..0x10].copy_from_slice(&(-1_i32).to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.unk_00.to_le_bytes());
+        bytes.extend_from_slice(&self.material_id.to_le_bytes());
+        bytes.extend_from_slice(&self.num_mat_unk4.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_0a.to_le_bytes());
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
         bytes
     }
 }
@@ -818,7 +801,7 @@ mod tests {
 
     #[test]
     fn test_material_block_size() {
-        assert_eq!(size_of::<MaterialsHeader>(), 0x24);
+        assert_eq!(size_of::<MaterialsHeader>(), MaterialsHeader::SIZE);
     }
 
     #[test]
@@ -835,13 +818,13 @@ mod tests {
         buf.extend_from_slice(&11_i32.to_le_bytes()); // num_mat_unknown3
         buf.extend_from_slice(&0_i32.to_le_bytes());
 
-        let hed = MaterialsHeader::from_le_unsized(&buf).unwrap();
-        assert_eq!(buf, hed.to_le_bytes());
+        let hed = MaterialsHeader::from_bytes(&buf).unwrap();
+        assert_eq!(buf, hed.to_bytes());
     }
 
     #[test]
     fn test_material_size() {
-        assert_eq!(size_of::<Material>(), 0x18);
+        assert_eq!(size_of::<Material>(), Material::SIZE);
     }
 
     #[test]
@@ -857,13 +840,13 @@ mod tests {
         buf.extend_from_slice(&6_i16.to_le_bytes());
         buf.extend_from_slice(&(-1_i32).to_le_bytes());
 
-        let hed = Material::from_le_unsized(&buf).unwrap();
-        assert_eq!(buf, hed.to_le_bytes());
+        let hed = Material::from_bytes(&buf).unwrap();
+        assert_eq!(buf, hed.to_bytes());
     }
 
     #[test]
     fn test_material_unk3() {
-        assert_eq!(size_of::<MaterialUnknown3>(), 0x10);
+        assert_eq!(size_of::<MaterialUnknown3>(), MaterialUnknown3::SIZE);
     }
 
     #[test]
@@ -876,7 +859,7 @@ mod tests {
         buf.extend_from_slice(&4_i16.to_le_bytes());
         buf.extend_from_slice(&(-1_i32).to_le_bytes());
 
-        let hed = MaterialUnknown3::from_le_unsized(&buf).unwrap();
-        assert_eq!(buf, hed.to_le_bytes());
+        let hed = MaterialUnknown3::from_bytes(&buf).unwrap();
+        assert_eq!(buf, hed.to_bytes());
     }
 }

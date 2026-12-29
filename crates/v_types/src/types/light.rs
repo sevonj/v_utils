@@ -45,6 +45,8 @@ pub struct Light {
 }
 
 impl Light {
+    pub const SIZE: usize = 0x94;
+
     pub const FLAG_INVERT_DRAW_DIST: i32 = 0x8; // Light is only visible from far away
     pub const FLAG_FADE_ENABLED: i32 = 0x10;
     pub const FLAG_DISABLE_AT_DAYTIME: i32 = 0x20;
@@ -58,12 +60,9 @@ impl Light {
     pub const FLAG_0X8000: i32 = 0x8000;
     pub const FLAG_IS_SPOTLIGHT: i32 = 0x20000;
 
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
         check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
         let flags = read_i32_le(buf, 0x00);
         if flags & !0x2_AFF8 != 0 {
             return Err(VolitionError::ExpectedExactValue {
@@ -108,7 +107,7 @@ impl Light {
         Ok(Self {
             flags,
             unk_0x04,
-            color: Vector::from_le_unsized(&buf[0x08..])?,
+            color: Vector::from_bytes(&buf[0x08..])?,
             unk_0x14: read_f32_le(buf, 0x14),
             unk_0x18: read_u32_le(buf, 0x18),
             unk_0x1c: read_u32_le(buf, 0x1c),
@@ -119,7 +118,7 @@ impl Light {
             unk_0x30: read_f32_le(buf, 0x30),
             unk_0x34: read_f32_le(buf, 0x34),
             unk_0x38: read_f32_le(buf, 0x38),
-            position: Vector::from_le_unsized(&buf[0x3c..])?,
+            position: Vector::from_bytes(&buf[0x3c..])?,
             rotation: [
                 read_f32_le(buf, 0x48),
                 read_f32_le(buf, 0x4c),
@@ -144,42 +143,35 @@ impl Light {
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x00..0x04].copy_from_slice(&self.flags.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&self.unk_0x04.to_le_bytes());
-        bytes[0x08..0x14].copy_from_slice(&self.color.to_le_bytes());
-        bytes[0x14..0x18].copy_from_slice(&self.unk_0x14.to_le_bytes());
-        bytes[0x18..0x1c].copy_from_slice(&self.unk_0x18.to_le_bytes());
-        bytes[0x1c..0x20].copy_from_slice(&self.unk_0x1c.to_le_bytes());
-        bytes[0x20..0x24].copy_from_slice(&self.num_brightness_keyframes.to_le_bytes());
-        bytes[0x24..0x28].copy_from_slice(&self.ptr_0x24.to_le_bytes());
-        bytes[0x28..0x2c].copy_from_slice(&self.num_unkshorts.to_le_bytes());
-        bytes[0x2c..0x30].copy_from_slice(&self.ptr_0x2c.to_le_bytes());
-        bytes[0x30..0x34].copy_from_slice(&self.unk_0x30.to_le_bytes());
-        bytes[0x34..0x38].copy_from_slice(&self.unk_0x34.to_le_bytes());
-        bytes[0x38..0x3c].copy_from_slice(&self.unk_0x38.to_le_bytes());
-        bytes[0x3c..0x48].copy_from_slice(&self.position.to_le_bytes());
-        bytes[0x48..0x4c].copy_from_slice(&self.rotation[0].to_le_bytes());
-        bytes[0x4c..0x50].copy_from_slice(&self.rotation[1].to_le_bytes());
-        bytes[0x50..0x54].copy_from_slice(&self.rotation[2].to_le_bytes());
-        bytes[0x54..0x58].copy_from_slice(&self.rotation[3].to_le_bytes());
-        bytes[0x58..0x5c].copy_from_slice(&self.rotation[4].to_le_bytes());
-        bytes[0x5c..0x60].copy_from_slice(&self.rotation[5].to_le_bytes());
-        bytes[0x60..0x64].copy_from_slice(&self.rotation[6].to_le_bytes());
-        bytes[0x64..0x68].copy_from_slice(&self.rotation[7].to_le_bytes());
-        bytes[0x68..0x6c].copy_from_slice(&self.rotation[8].to_le_bytes());
-        bytes[0x6c..0x70].copy_from_slice(&self.inner_cone_half_angle.to_le_bytes());
-        bytes[0x70..0x74].copy_from_slice(&self.outer_cone_half_angle.to_le_bytes());
-        bytes[0x74..0x78].copy_from_slice(&self.inner_radius.to_le_bytes());
-        bytes[0x78..0x7c].copy_from_slice(&self.outer_radius.to_le_bytes());
-        bytes[0x7c..0x80].copy_from_slice(&self.fade_distance.to_le_bytes());
-        bytes[0x80..0x84].copy_from_slice(&self.ptr_0x80.to_le_bytes());
-        bytes[0x84..0x88].copy_from_slice(&self.parent_object_idx.to_le_bytes());
-        bytes[0x88..0x8c].copy_from_slice(&self.unk_0x88.to_le_bytes());
-        bytes[0x8c..0x90].copy_from_slice(&self.unk_0x8c.to_le_bytes());
-        bytes[0x90..0x94].copy_from_slice(&self.unk_0x90.to_le_bytes());
-
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.flags.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_0x04.to_le_bytes());
+        bytes.extend_from_slice(&self.color.to_bytes());
+        bytes.extend_from_slice(&self.unk_0x14.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_0x18.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_0x1c.to_le_bytes());
+        bytes.extend_from_slice(&self.num_brightness_keyframes.to_le_bytes());
+        bytes.extend_from_slice(&self.ptr_0x24.to_le_bytes());
+        bytes.extend_from_slice(&self.num_unkshorts.to_le_bytes());
+        bytes.extend_from_slice(&self.ptr_0x2c.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_0x30.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_0x34.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_0x38.to_le_bytes());
+        bytes.extend_from_slice(&self.position.to_bytes());
+        for r in &self.rotation {
+            bytes.extend_from_slice(&r.to_le_bytes());
+        }
+        bytes.extend_from_slice(&self.inner_cone_half_angle.to_le_bytes());
+        bytes.extend_from_slice(&self.outer_cone_half_angle.to_le_bytes());
+        bytes.extend_from_slice(&self.inner_radius.to_le_bytes());
+        bytes.extend_from_slice(&self.outer_radius.to_le_bytes());
+        bytes.extend_from_slice(&self.fade_distance.to_le_bytes());
+        bytes.extend_from_slice(&self.ptr_0x80.to_le_bytes());
+        bytes.extend_from_slice(&self.parent_object_idx.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_0x88.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_0x8c.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_0x90.to_le_bytes());
         bytes
     }
 

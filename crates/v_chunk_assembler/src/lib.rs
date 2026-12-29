@@ -60,14 +60,14 @@ pub fn break_chunk(chunk: &Chunk, out_dir: &Path) -> Result<(), VolitionError> {
     std::fs::create_dir_all(out_dir)?;
     let mut manifest = ChunkPiecesManifest::default();
 
-    std::fs::write(out_dir.join("header.bin"), chunk.header.to_le_bytes())?;
+    std::fs::write(out_dir.join("header.bin"), chunk.header.to_bytes())?;
     manifest.header = "header.bin".to_string();
 
     std::fs::write(out_dir.join("static_geom.bin"), &chunk.static_geom)?;
     manifest.static_geom = "static_geom.bin".to_string();
 
     if let Some(block) = &chunk.lights {
-        let lights = LightBlock::from_data(block, &mut 0)?;
+        let (lights, _) = LightBlock::from_bytes(block, 0)?;
         let handeditable = LightBlockRearranged::from(&lights);
         let toml = toml::to_string(&handeditable).unwrap();
         std::fs::write(out_dir.join("lights.toml"), toml)?;
@@ -270,7 +270,7 @@ pub fn assemble_chunk(
             println!("Reading header from {header_path:?}");
         }
         let header_bytes = std::fs::read(&header_path)?;
-        header = ChunkHeader::from_le_unsized(&header_bytes)?;
+        header = ChunkHeader::from_bytes(&header_bytes)?;
     }
     {
         let static_geom_path = input_dir.join(&manifest.static_geom);
@@ -288,7 +288,7 @@ pub fn assemble_chunk(
         let toml = std::fs::read_to_string(path)?;
         let handeditable = toml::from_str::<LightBlockRearranged>(&toml).unwrap();
         let block: LightBlock = handeditable.into();
-        lights = Some(block.to_le_bytes());
+        lights = Some(block.to_bytes());
     }
     if let Some(filename) = &manifest.player_starts {
         num_blocks += 1;
@@ -604,7 +604,7 @@ pub fn assemble_chunk(
 
     println!("{manifest:?}");
     println!("{:?}", chunk.header);
-    std::fs::write(out_file, chunk.to_le_bytes())?;
+    std::fs::write(out_file, chunk.to_bytes())?;
 
     Ok(())
 }

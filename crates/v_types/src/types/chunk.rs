@@ -58,24 +58,23 @@ pub struct Chunk {
 }
 
 impl Chunk {
-    pub fn from_data(buf: &[u8], data_offset: &mut usize) -> Result<Self, VolitionError> {
-        let header = ChunkHeader::from_le_unsized(buf)?;
-        *data_offset += size_of::<ChunkHeader>();
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        let header = ChunkHeader::from_bytes(buf)?;
 
         let num_blocks = header.num_blocks as usize;
 
         let mut block_dir = Vec::with_capacity(num_blocks);
         let dir_offset = buf
             .len()
-            .checked_sub(num_blocks * size_of::<ChunkBlockEntry>())
+            .checked_sub(num_blocks * ChunkBlockEntry::SIZE)
             .ok_or(VolitionError::BufferTooSmall {
                 for_what: "Chunk::block_directory",
-                need: num_blocks * size_of::<ChunkBlockEntry>(),
+                need: num_blocks * ChunkBlockEntry::SIZE,
                 avail: buf.len(),
             })?;
 
         for i in 0..num_blocks {
-            let entry = dir_offset + i * 12;
+            let entry = dir_offset + i * ChunkBlockEntry::SIZE;
             block_dir.push(ChunkBlockEntry {
                 block_type: read_u32_le(buf, entry),
                 len: read_u32_le(buf, entry + 4),
@@ -228,7 +227,7 @@ impl Chunk {
         })
     }
 
-    pub fn to_le_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Vec<u8> {
         let optional = [
             (0x01, &self.lights),
             (0x03, &self.player_starts),
@@ -278,7 +277,7 @@ impl Chunk {
         header.num_blocks = blocks.len() as u32;
 
         let mut out = Vec::new();
-        out.extend_from_slice(&header.to_le_bytes());
+        out.extend_from_slice(&header.to_bytes());
 
         let mut directory = Vec::with_capacity(blocks.len());
         for (block_type, data) in &blocks {
@@ -391,13 +390,11 @@ pub struct ChunkHeader {
 impl ChunkHeader {
     pub const SIGNATURE: i32 = 0xBBCACA12_u32 as i32;
     pub const VERSION: u32 = 121;
+    pub const SIZE: usize = 0xf4;
 
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
         check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
         let magic = read_i32_le(buf, 0);
         if magic != Self::SIGNATURE {
             return Err(VolitionError::InvalidSignature(FileType::Chunk, magic));
@@ -462,73 +459,73 @@ impl ChunkHeader {
             num_unknown31: read_u32_le(buf, 0xc8),
             header0xcc: read_u32_le(buf, 0xcc),
             num_cutscn_skybox_thing: read_u32_le(buf, 0xd0),
-            bbox_min: Vector::from_le_unsized(&buf[0xd4..])?,
-            bbox_max: Vector::from_le_unsized(&buf[0xe0..])?,
+            bbox_min: Vector::from_bytes(&buf[0xd4..])?,
+            bbox_max: Vector::from_bytes(&buf[0xe0..])?,
             bbox_min_y: read_f32_le(buf, 0xec),
             num_unknown32: read_u32_le(buf, 0xf0),
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
 
-        bytes[0x00..0x04].copy_from_slice(&Self::SIGNATURE.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&Self::VERSION.to_le_bytes());
-        bytes[0x08..0x0c].copy_from_slice(&self.header0x08.to_le_bytes());
-        bytes[0x0c..0x10].copy_from_slice(&self.flags.to_le_bytes());
-        bytes[0x10..0x14].copy_from_slice(&self.num_blocks.to_le_bytes());
-        bytes[0x14..0x18].copy_from_slice(&self.hash_0x14.to_le_bytes());
-        bytes[0x18..0x1c].copy_from_slice(&self.hash_0x18.to_le_bytes());
-        bytes[0x1c..0x20].copy_from_slice(&self.hash_0x1c.to_le_bytes());
-        bytes[0x20..0x24].copy_from_slice(&self.hash_0x20.to_le_bytes());
-        bytes[0x24..0x28].copy_from_slice(&self.hash_0x24.to_le_bytes());
-        bytes[0x28..0x2c].copy_from_slice(&self.hash_0x28.to_le_bytes());
-        bytes[0x2c..0x30].copy_from_slice(&self.hash_0x2c.to_le_bytes());
-        bytes[0x30..0x34].copy_from_slice(&self.hash_0x30.to_le_bytes());
-        bytes[0x34..0x38].copy_from_slice(&self.hash_0x34.to_le_bytes());
-        bytes[0x38..0x3c].copy_from_slice(&self.hash_0x38.to_le_bytes());
-        bytes[0x3c..0x40].copy_from_slice(&self.hash_0x3c.to_le_bytes());
-        bytes[0x40..0x44].copy_from_slice(&self.hash_0x40.to_le_bytes());
-        bytes[0x44..0x48].copy_from_slice(&self.hash_0x44.to_le_bytes());
-        bytes[0x48..0x4c].copy_from_slice(&self.hash_0x48.to_le_bytes());
-        bytes[0x4c..0x50].copy_from_slice(&self.hash_0x4c.to_le_bytes());
-        bytes[0x50..0x54].copy_from_slice(&self.hash_0x50.to_le_bytes());
-        bytes[0x54..0x58].copy_from_slice(&self.hash_0x54.to_le_bytes());
-        bytes[0x58..0x5c].copy_from_slice(&self.hash_0x58.to_le_bytes());
-        bytes[0x5c..0x60].copy_from_slice(&self.hash_0x5c.to_le_bytes());
-        bytes[0x60..0x64].copy_from_slice(&self.hash_0x60.to_le_bytes());
-        bytes[0x64..0x68].copy_from_slice(&self.hash_0x64.to_le_bytes());
-        bytes[0x68..0x6c].copy_from_slice(&self.hash_0x68.to_le_bytes());
-        bytes[0x6c..0x70].copy_from_slice(&self.hash_0x6c.to_le_bytes());
-        bytes[0x70..0x74].copy_from_slice(&self.hash_0x70.to_le_bytes());
-        bytes[0x74..0x78].copy_from_slice(&self.hash_0x74.to_le_bytes());
-        bytes[0x78..0x7c].copy_from_slice(&self.hash_0x78.to_le_bytes());
-        bytes[0x7c..0x80].copy_from_slice(&self.hash_0x7c.to_le_bytes());
-        bytes[0x80..0x84].copy_from_slice(&self.hash_0x80.to_le_bytes());
-        bytes[0x84..0x88].copy_from_slice(&self.hash_0x84.to_le_bytes());
-        bytes[0x88..0x8c].copy_from_slice(&self.hash_0x88.to_le_bytes());
-        bytes[0x8c..0x90].copy_from_slice(&self.len_gpu_chunk_a.to_le_bytes());
-        bytes[0x90..0x94].copy_from_slice(&self.len_gpu_chunk_b.to_le_bytes());
-        bytes[0x94..0x98].copy_from_slice(&self.num_objects.to_le_bytes());
-        bytes[0x98..0x9c].copy_from_slice(&self.num_unknown23.to_le_bytes());
-        bytes[0x9c..0xa0].copy_from_slice(&self.header0x9c.to_le_bytes());
-        bytes[0xa0..0xa4].copy_from_slice(&self.header0xa0.to_le_bytes());
-        bytes[0xa4..0xa8].copy_from_slice(&self.header0xa4.to_le_bytes());
-        bytes[0xa8..0xac].copy_from_slice(&self.header0xa8.to_le_bytes());
-        bytes[0xac..0xb0].copy_from_slice(&self.header0xac.to_le_bytes());
-        bytes[0xb0..0xb4].copy_from_slice(&self.header0xb0.to_le_bytes());
-        bytes[0xb4..0xb8].copy_from_slice(&self.num_mesh_movers.to_le_bytes());
-        bytes[0xb8..0xbc].copy_from_slice(&self.num_unknown27.to_le_bytes());
-        bytes[0xbc..0xc0].copy_from_slice(&self.num_unknown28.to_le_bytes());
-        bytes[0xc0..0xc4].copy_from_slice(&self.num_unknown29.to_le_bytes());
-        bytes[0xc4..0xc8].copy_from_slice(&self.num_unknown30.to_le_bytes());
-        bytes[0xc8..0xcc].copy_from_slice(&self.num_unknown31.to_le_bytes());
-        bytes[0xcc..0xd0].copy_from_slice(&self.header0xcc.to_le_bytes());
-        bytes[0xd0..0xd4].copy_from_slice(&self.num_cutscn_skybox_thing.to_le_bytes());
-        bytes[0xd4..0xe0].copy_from_slice(&self.bbox_min.to_le_bytes());
-        bytes[0xe0..0xec].copy_from_slice(&self.bbox_max.to_le_bytes());
-        bytes[0xec..0xf0].copy_from_slice(&self.bbox_min_y.to_le_bytes());
-        bytes[0xf0..0xf4].copy_from_slice(&self.num_unknown32.to_le_bytes());
+        bytes.extend_from_slice(&Self::SIGNATURE.to_le_bytes());
+        bytes.extend_from_slice(&Self::VERSION.to_le_bytes());
+        bytes.extend_from_slice(&self.header0x08.to_le_bytes());
+        bytes.extend_from_slice(&self.flags.to_le_bytes());
+        bytes.extend_from_slice(&self.num_blocks.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x14.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x18.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x1c.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x20.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x24.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x28.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x2c.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x30.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x34.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x38.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x3c.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x40.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x44.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x48.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x4c.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x50.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x54.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x58.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x5c.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x60.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x64.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x68.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x6c.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x70.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x74.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x78.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x7c.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x80.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x84.to_le_bytes());
+        bytes.extend_from_slice(&self.hash_0x88.to_le_bytes());
+        bytes.extend_from_slice(&self.len_gpu_chunk_a.to_le_bytes());
+        bytes.extend_from_slice(&self.len_gpu_chunk_b.to_le_bytes());
+        bytes.extend_from_slice(&self.num_objects.to_le_bytes());
+        bytes.extend_from_slice(&self.num_unknown23.to_le_bytes());
+        bytes.extend_from_slice(&self.header0x9c.to_le_bytes());
+        bytes.extend_from_slice(&self.header0xa0.to_le_bytes());
+        bytes.extend_from_slice(&self.header0xa4.to_le_bytes());
+        bytes.extend_from_slice(&self.header0xa8.to_le_bytes());
+        bytes.extend_from_slice(&self.header0xac.to_le_bytes());
+        bytes.extend_from_slice(&self.header0xb0.to_le_bytes());
+        bytes.extend_from_slice(&self.num_mesh_movers.to_le_bytes());
+        bytes.extend_from_slice(&self.num_unknown27.to_le_bytes());
+        bytes.extend_from_slice(&self.num_unknown28.to_le_bytes());
+        bytes.extend_from_slice(&self.num_unknown29.to_le_bytes());
+        bytes.extend_from_slice(&self.num_unknown30.to_le_bytes());
+        bytes.extend_from_slice(&self.num_unknown31.to_le_bytes());
+        bytes.extend_from_slice(&self.header0xcc.to_le_bytes());
+        bytes.extend_from_slice(&self.num_cutscn_skybox_thing.to_le_bytes());
+        bytes.extend_from_slice(&self.bbox_min.to_bytes());
+        bytes.extend_from_slice(&self.bbox_max.to_bytes());
+        bytes.extend_from_slice(&self.bbox_min_y.to_le_bytes());
+        bytes.extend_from_slice(&self.num_unknown32.to_le_bytes());
 
         bytes
     }
@@ -542,16 +539,20 @@ pub struct ChunkBlockEntry {
     pub off: u32,
 }
 
+impl ChunkBlockEntry {
+    pub const SIZE: usize = 12;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_chunk_to_le_bytes_cycle() {
-        let mut header_buf = [0u8; size_of::<ChunkHeader>()];
+    fn test_chunk_to_bytes_cycle() {
+        let mut header_buf = vec![0u8; ChunkHeader::SIZE];
         header_buf[0x00..0x04].copy_from_slice(&ChunkHeader::SIGNATURE.to_le_bytes());
         header_buf[0x04..0x08].copy_from_slice(&ChunkHeader::VERSION.to_le_bytes());
-        let header = ChunkHeader::from_le_bytes(&header_buf).unwrap();
+        let header = ChunkHeader::from_bytes(&header_buf).unwrap();
 
         let chunk = Chunk {
             header,
@@ -593,8 +594,8 @@ mod tests {
             block_26: Some(vec![0xFF; 5]),
         };
 
-        let bytes = chunk.to_le_bytes();
-        let parsed = Chunk::from_data(&bytes, &mut 0).unwrap();
+        let bytes = chunk.to_bytes();
+        let parsed = Chunk::from_bytes(&bytes).unwrap();
 
         assert_eq!(parsed.header.num_blocks, 6);
         assert_eq!(parsed.static_geom, chunk.static_geom);
@@ -605,12 +606,11 @@ mod tests {
         assert_eq!(parsed.block_26, chunk.block_26);
         assert_eq!(parsed.block_04, None);
 
-        // 16-byte alignment: every block offset is a multiple of 16, and the
-        // first block starts right after the padded header
-        let dir_offset = bytes.len() - 6 * 12;
+        let dir_offset = bytes.len() - 6 * ChunkBlockEntry::SIZE;
         for i in 0..6 {
             let offset = u32::from_le_bytes(
-                bytes[dir_offset + i * 12 + 8..dir_offset + i * 12 + 12]
+                bytes[dir_offset + i * ChunkBlockEntry::SIZE + 8
+                    ..dir_offset + i * ChunkBlockEntry::SIZE + 12]
                     .try_into()
                     .unwrap(),
             );
@@ -619,9 +619,7 @@ mod tests {
         let first_offset =
             u32::from_le_bytes(bytes[dir_offset + 8..dir_offset + 12].try_into().unwrap());
         assert_eq!(first_offset, 256);
-
-        // Re-serialization is stable
-        assert_eq!(parsed.to_le_bytes(), bytes);
+        assert_eq!(parsed.to_bytes(), bytes);
     }
 
     #[test]
@@ -687,7 +685,7 @@ mod tests {
                 y: 105.,
                 z: -60.43,
             }
-            .to_le_bytes(),
+            .to_bytes(),
         ); // bbox_min: Vector,
         buf.extend_from_slice(
             &Vector {
@@ -695,11 +693,11 @@ mod tests {
                 y: -105.,
                 z: 60.43,
             }
-            .to_le_bytes(),
+            .to_bytes(),
         ); // bbox_max: Vector,
         buf.extend_from_slice(&1234.43_f32.to_le_bytes()); // bbox_min_y: f32,
         buf.extend_from_slice(&800_i32.to_le_bytes()); // num_unknown32: u32,
-        let hed = ChunkHeader::from_le_unsized(&buf).unwrap();
-        assert_eq!(buf, hed.to_le_bytes());
+        let hed = ChunkHeader::from_bytes(&buf).unwrap();
+        assert_eq!(buf, hed.to_bytes());
     }
 }

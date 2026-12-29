@@ -6,16 +6,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-use std::io::Write;
-
 use crate::FileType;
-use crate::IndexBuffer;
 use crate::LodMeshData;
 use crate::LodMeshExtData;
 use crate::LodMeshHeader;
 use crate::LodMeshHeaderExt;
 use crate::MaterialsDeserialized;
-use crate::MeshHeader;
 use crate::Quaternion;
 use crate::Surface;
 use crate::Vector;
@@ -45,67 +41,73 @@ pub struct StaticMesh {
 }
 
 impl StaticMesh {
-    pub fn from_data(buf: &[u8], data_offset: &mut usize) -> Result<Self, VolitionError> {
-        let header = StaticMeshHeader::from_le_unsized(buf)?;
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        let header = StaticMeshHeader::from_bytes(buf)?;
+        let mut offset = 0x40usize; // header is 0x30 bytes, padded to 0x40
 
         let num_textures = header.num_textures as usize;
         let num_navpoints = header.num_navpoints as usize;
         let num_bones = header.num_bones as usize;
 
-        *data_offset += 0x40;
-
         let mut texture_flags = Vec::with_capacity(num_textures);
         for _ in 0..num_textures {
-            texture_flags.push(read_i32_le(buf, *data_offset));
-            *data_offset += 4;
+            texture_flags.push(read_i32_le(buf, offset));
+            offset += 4;
         }
 
-        align(data_offset, 16);
-        *data_offset += 1; // for some there's an extra null byte at start 
+        offset = aligned(offset, 16);
+        offset += 1; // for some there's an extra null byte at start
         let mut texture_names = Vec::with_capacity(num_textures);
         for _ in 0..num_textures {
-            let name = read_cstr(buf, *data_offset)?;
-            *data_offset += name.len() + 1;
+            let name = read_cstr(buf, offset)?;
+            offset += name.len() + 1;
             texture_names.push(name.to_string());
         }
 
         let mut navpoints = Vec::with_capacity(num_navpoints);
         if num_navpoints > 0 {
-            align(data_offset, 16);
+            offset = aligned(offset, 16);
             for _ in 0..num_navpoints {
-                navpoints.push(StaticMeshNavpoint::from_le_unsized(&buf[*data_offset..])?);
-                *data_offset += size_of::<StaticMeshNavpoint>();
+                navpoints.push(StaticMeshNavpoint::from_bytes(&buf[offset..])?);
+                offset += StaticMeshNavpoint::SIZE;
             }
         }
 
         let mut bone_indices = Vec::with_capacity(num_bones);
         if num_bones > 0 {
-            align(data_offset, 16);
+            offset = aligned(offset, 16);
             for _ in 0..num_bones {
-                bone_indices.push(read_i32_le(buf, *data_offset));
-                *data_offset += 4;
+                bone_indices.push(read_i32_le(buf, offset));
+                offset += 4;
             }
         }
 
-        align(data_offset, 4);
-        let matlib = MaterialsDeserialized::from_data(buf, data_offset)?;
+        offset = aligned(offset, 4);
+        let (matlib, matlib_end) = MaterialsDeserialized::from_bytes(buf, offset)?;
+        offset = matlib_end;
 
-        let mesh_header = LodMeshHeader::from_le_unsized(&buf[*data_offset..])?;
-        *data_offset += size_of::<LodMeshHeader>();
+        let mesh_header = LodMeshHeader::from_bytes(&buf[offset..])?;
+        offset += LodMeshHeader::SIZE;
 
         let lod_mesh_header_ext = if header.lod_ext_format != 0 {
-            let ext = LodMeshHeaderExt::from_le_unsized(&buf[*data_offset..])?;
-            *data_offset += size_of::<LodMeshHeaderExt>();
+            let ext = LodMeshHeaderExt::from_bytes(&buf[offset..])?;
+            offset += LodMeshHeaderExt::SIZE;
             Some(ext)
         } else {
             None
         };
 
-        let ret = mesh_header.read_meshes(buf, data_offset)?;
-        let lod_meshes = mesh_header.read_data(buf, data_offset, ret)?;
+        let (render, shadow, headers_end) = mesh_header.read_headers_and_surfaces(buf, offset)?;
+        offset = headers_end;
+
+        let (lod_meshes, buffers_end) = mesh_header.read_buffers(buf, offset, render, shadow)?;
+        offset = buffers_end;
 
         let ext_data = match &lod_mesh_header_ext {
-            Some(ext) => Some(ext.read_data(mesh_header.num_lods as usize, buf, data_offset)?),
+            Some(ext) => {
+                let (data, _) = ext.read_data(mesh_header.num_lods as usize, buf, offset)?;
+                Some(data)
+            }
             None => None,
         };
 
@@ -123,123 +125,111 @@ impl StaticMesh {
         })
     }
 
-    pub fn write<W: Write>(
-        &self,
-        w: &mut W,
-        data_offset: &mut usize,
-    ) -> Result<(), std::io::Error> {
-        align_pad(w, data_offset, 16)?;
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
 
-        w.write_all(&self.header.to_le_bytes())?;
-        for _ in size_of::<StaticMeshHeader>()..0x40 {
-            w.write_all(&[0])?;
+        macro_rules! align_pad {
+            ($align:expr) => {
+                while out.len() % $align != 0 {
+                    out.push(0);
+                }
+            };
         }
-        *data_offset += 0x40;
+
+        align_pad!(16);
+
+        out.extend_from_slice(&self.header.to_bytes());
+        out.extend(std::iter::repeat_n(0, 0x40 - StaticMeshHeader::SIZE));
 
         for flag in &self.texture_addr_maybe {
-            w.write_all(&flag.to_le_bytes())?;
-            *data_offset += 4;
+            out.extend_from_slice(&flag.to_le_bytes());
         }
 
-        align_pad(w, data_offset, 16)?;
-        *data_offset += 1;
-        w.write_all(&[0])?;
+        align_pad!(16);
+        out.push(0);
         for name in &self.texture_names {
-            w.write_all(name.as_bytes())?;
-            w.write_all(&[0])?;
-            *data_offset += name.len() + 1;
+            out.extend_from_slice(name.as_bytes());
+            out.push(0);
         }
 
         if !self.navpoints.is_empty() {
-            align_pad(w, data_offset, 16)?;
+            align_pad!(16);
             for navpoint in &self.navpoints {
-                w.write_all(&navpoint.to_le_bytes())?;
-                *data_offset += size_of::<StaticMeshNavpoint>();
+                out.extend_from_slice(&navpoint.to_bytes());
             }
         }
 
         if !self.bone_indices.is_empty() {
-            align_pad(w, data_offset, 16)?;
+            align_pad!(16);
             for boneidx in &self.bone_indices {
-                w.write_all(&boneidx.to_le_bytes())?;
-                *data_offset += 4;
+                out.extend_from_slice(&boneidx.to_le_bytes());
             }
         }
 
-        self.matlib.write(w, data_offset)?;
+        let matlib_bytes = self.matlib.to_bytes(out.len());
+        out.extend_from_slice(&matlib_bytes);
 
-        w.write_all(&self.mesh_header.to_le_bytes())?;
-        *data_offset += size_of::<LodMeshHeader>();
+        out.extend_from_slice(&self.mesh_header.to_bytes());
         if let Some(ext) = &self.lod_mesh_header_ext {
-            w.write_all(&ext.to_le_bytes())?;
-            *data_offset += size_of::<LodMeshHeaderExt>();
+            out.extend_from_slice(&ext.to_bytes());
         }
 
-        align_pad(w, data_offset, 16)?;
+        align_pad!(16);
         for lod in &self.lod_meshes {
-            w.write_all(&lod.mesh.header.to_le_bytes())?;
-            *data_offset += size_of::<MeshHeader>();
+            out.extend_from_slice(&lod.mesh.header.to_bytes());
         }
         for lod in &self.lod_meshes {
             if let Some(shadow_mesh) = &lod.shadow_mesh {
-                w.write_all(&shadow_mesh.header.to_le_bytes())?;
-                *data_offset += size_of::<MeshHeader>();
+                out.extend_from_slice(&shadow_mesh.header.to_bytes());
             }
         }
         for lod in &self.lod_meshes {
             let mesh = &lod.mesh;
             for surf in &mesh.surfaces {
-                w.write_all(&surf.to_le_bytes())?;
-                *data_offset += size_of::<Surface>();
+                out.extend_from_slice(&surf.to_bytes());
             }
 
             if let Some(shadow_mesh) = &lod.shadow_mesh {
                 for surf in &shadow_mesh.surfaces {
-                    w.write_all(&surf.to_le_bytes())?;
-                    *data_offset += size_of::<Surface>();
+                    out.extend_from_slice(&surf.to_bytes());
                 }
             }
         }
         for lod in &self.lod_meshes {
             let mesh = &lod.mesh;
-            align_pad(w, data_offset, 4)?;
-            w.write_all(&mesh.index_header.to_le_bytes())?;
-            *data_offset += size_of::<IndexBuffer>();
+            align_pad!(4);
+            out.extend_from_slice(&mesh.index_header.to_bytes());
 
             for vertex_header in &mesh.vertex_headers {
-                w.write_all(&vertex_header.to_le_bytes())?;
-                *data_offset += size_of::<VertexBuffer>();
+                out.extend_from_slice(&vertex_header.to_bytes());
             }
 
             if let Some(shadow_mesh) = &lod.shadow_mesh {
-                align_pad(w, data_offset, 4)?;
-                w.write_all(&shadow_mesh.index_header.to_le_bytes())?;
-                *data_offset += size_of::<IndexBuffer>();
+                align_pad!(4);
+                out.extend_from_slice(&shadow_mesh.index_header.to_bytes());
 
                 for vertex_header in &shadow_mesh.vertex_headers {
-                    w.write_all(&vertex_header.to_le_bytes())?;
-                    *data_offset += size_of::<VertexBuffer>();
+                    out.extend_from_slice(&vertex_header.to_bytes());
                 }
             }
 
             if lod.shadow_mesh.is_some() {
-                align_pad(w, data_offset, 16)?;
-                w.write_all(&lod.shadow_vbuf)?;
-                *data_offset += lod.shadow_vbuf.len();
+                align_pad!(16);
+                out.extend_from_slice(&lod.shadow_vbuf);
 
-                align_pad(w, data_offset, 16)?;
-                w.write_all(&lod.shadow_ibuf)?;
-                *data_offset += lod.shadow_ibuf.len();
+                align_pad!(16);
+                out.extend_from_slice(&lod.shadow_ibuf);
             }
         }
 
         if let Some(ext_data) = &self.ext_data {
-            ext_data.write(w, data_offset)?;
+            let ext_bytes = ext_data.to_bytes(out.len());
+            out.extend_from_slice(&ext_bytes);
         }
 
-        align_pad(w, data_offset, 16)?;
+        align_pad!(16);
 
-        Ok(())
+        out
     }
 
     pub fn dump_wavefront(&self, g_smesh: Option<&[u8]>, separate_surfaces: bool) -> String {
@@ -258,11 +248,11 @@ impl StaticMesh {
             out += "# WARNING: GPU file not loaded. Dumping only shadow meshes.\n";
         }
 
-        fn write_vertices(out: &mut String, vhead: &super::VertexBuffer, vbuf: &[u8]) {
+        fn write_vertices(out: &mut String, vhead: &VertexBuffer, vbuf: &[u8]) {
             let stride = vhead.stride as usize;
             for i in 0..vhead.num_vertices as usize {
                 let v_off = i * stride;
-                let pos = Vector::from_le_unsized(&vbuf[v_off..]).unwrap();
+                let pos = Vector::from_bytes(&vbuf[v_off..]).unwrap();
                 let (u, v) = if vhead.num_uv_channels > 0 {
                     let uv_offset = v_off + vhead.off_uv();
                     (
@@ -368,7 +358,7 @@ impl StaticMesh {
         let mut offset = 0;
         let mut datas = vec![];
         for lod_mesh in &self.lod_meshes {
-            align(&mut offset, 16);
+            offset = aligned(offset, 16);
             let mut vbufs = vec![];
             for vertex_head in &lod_mesh.mesh.vertex_headers {
                 let len = vertex_head.num_vertices as usize * vertex_head.stride as usize;
@@ -377,7 +367,7 @@ impl StaticMesh {
                 offset += len;
             }
 
-            align(&mut offset, 16);
+            offset = aligned(offset, 16);
             let len = lod_mesh.mesh.index_header.num_indices as usize * 2;
             let end = offset + len;
             datas.push((vbufs, &buf[offset..end]));
@@ -409,13 +399,11 @@ pub struct StaticMeshHeader {
 impl StaticMeshHeader {
     pub const SIGNATURE: i32 = 0x424BD00D;
     pub const VERSION: i16 = 33;
+    pub const SIZE: usize = 0x30;
 
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
         check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
         let magic = read_i32_le(buf, 0);
         if magic != Self::SIGNATURE {
             return Err(VolitionError::ExpectedExactValue {
@@ -476,7 +464,7 @@ impl StaticMeshHeader {
             num_textures,
             num_navpoints,
             unk_10: read_i32_le(buf, 0x10),
-            bounding_center: Vector::from_le_unsized(&buf[0x14..])?,
+            bounding_center: Vector::from_bytes(&buf[0x14..])?,
             bounding_radius: read_f32_le(buf, 0x20),
             num_bones,
             unk_28: read_i32_le(buf, 0x28),
@@ -484,22 +472,20 @@ impl StaticMeshHeader {
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-
-        bytes[0x00..0x04].copy_from_slice(&Self::SIGNATURE.to_le_bytes());
-        bytes[0x04..0x06].copy_from_slice(&Self::VERSION.to_le_bytes());
-        bytes[0x06..0x08].copy_from_slice(&self.mesh_flags.to_le_bytes());
-        bytes[0x08..0x0c].copy_from_slice(&self.unk_08.to_le_bytes());
-        bytes[0x0c..0x0e].copy_from_slice(&self.num_textures.to_le_bytes());
-        bytes[0x0e..0x10].copy_from_slice(&self.num_navpoints.to_le_bytes());
-        bytes[0x10..0x14].copy_from_slice(&self.unk_10.to_le_bytes());
-        bytes[0x14..0x20].copy_from_slice(&self.bounding_center.to_le_bytes());
-        bytes[0x20..0x24].copy_from_slice(&self.bounding_radius.to_le_bytes());
-        bytes[0x24..0x28].copy_from_slice(&self.num_bones.to_le_bytes());
-        bytes[0x28..0x2c].copy_from_slice(&self.unk_28.to_le_bytes());
-        bytes[0x2c..0x30].copy_from_slice(&self.lod_ext_format.to_le_bytes());
-
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&Self::SIGNATURE.to_le_bytes());
+        bytes.extend_from_slice(&Self::VERSION.to_le_bytes());
+        bytes.extend_from_slice(&self.mesh_flags.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_08.to_le_bytes());
+        bytes.extend_from_slice(&self.num_textures.to_le_bytes());
+        bytes.extend_from_slice(&self.num_navpoints.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_10.to_le_bytes());
+        bytes.extend_from_slice(&self.bounding_center.to_bytes());
+        bytes.extend_from_slice(&self.bounding_radius.to_le_bytes());
+        bytes.extend_from_slice(&self.num_bones.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_28.to_le_bytes());
+        bytes.extend_from_slice(&self.lod_ext_format.to_le_bytes());
         bytes
     }
 }
@@ -522,12 +508,11 @@ pub struct StaticMeshNavpoint {
 }
 
 impl StaticMeshNavpoint {
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
-        check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
+    pub const SIZE: usize = 0x60;
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        check_fits_buf::<Self>(buf)?;
+
         let vid = read_i32_le(buf, 0x40);
         if vid != 0 {
             return Err(VolitionError::ExpectedExactValue {
@@ -540,17 +525,17 @@ impl StaticMeshNavpoint {
         Ok(Self {
             name: read_bytes(buf, 0x0),
             vid,
-            pos: Vector::from_le_unsized(&buf[0x44..])?,
-            orient: Quaternion::from_le_unsized(&buf[0x50..])?,
+            pos: Vector::from_bytes(&buf[0x44..])?,
+            orient: Quaternion::from_bytes(&buf[0x50..])?,
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x00..0x40].copy_from_slice(&self.name);
-        bytes[0x40..0x44].copy_from_slice(&self.vid.to_le_bytes());
-        bytes[0x44..0x50].copy_from_slice(&self.pos.to_le_bytes());
-        bytes[0x50..].copy_from_slice(&self.orient.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.name);
+        bytes.extend_from_slice(&self.vid.to_le_bytes());
+        bytes.extend_from_slice(&self.pos.to_bytes());
+        bytes.extend_from_slice(&self.orient.to_bytes());
         bytes
     }
 
@@ -562,7 +547,6 @@ impl StaticMeshNavpoint {
 #[cfg(test)]
 mod tests {
 
-    use std::io::BufWriter;
     use std::path::PathBuf;
 
     use super::*;
@@ -589,8 +573,8 @@ mod tests {
         buf.extend_from_slice(&8_i32.to_le_bytes()); // unk_28
         buf.extend_from_slice(&2_i32.to_le_bytes()); // lod_ext_format
 
-        let hed = StaticMeshHeader::from_le_unsized(&buf).unwrap();
-        assert_eq!(buf, hed.to_le_bytes());
+        let hed = StaticMeshHeader::from_bytes(&buf).unwrap();
+        assert_eq!(buf, hed.to_bytes());
     }
 
     #[test]
@@ -607,16 +591,17 @@ mod tests {
         buf.extend_from_slice(&(-5.0_f32).to_le_bytes());
         buf.extend_from_slice(&(-5.0_f32).to_le_bytes());
 
-        let hed = StaticMeshNavpoint::from_le_unsized(&buf).unwrap();
-        assert_eq!(buf, hed.to_le_bytes());
+        let hed = StaticMeshNavpoint::from_bytes(&buf).unwrap();
+        assert_eq!(buf, hed.to_bytes());
     }
 
     #[cfg(not(feature = "no_gamedata"))]
     #[test]
     fn test_cycle_every_smesh_to_end() {
-        let samples_path = PathBuf::from("../../samples/meshes_extracted");
+        let samples_path = PathBuf::from("../../samples/old/meshes_extracted");
 
         let mut num_failed = 0;
+        let mut num_tested = 0;
         for entry in std::fs::read_dir(samples_path).unwrap() {
             let entry = entry.unwrap();
             let path = entry.path();
@@ -624,15 +609,12 @@ mod tests {
             if !entry.metadata().unwrap().is_file() || path.extension().unwrap() != "smesh_pc" {
                 continue;
             }
+            num_tested += 1;
 
             let input_buf = std::fs::read(&path).unwrap();
-            let smesh = StaticMesh::from_data(&input_buf, &mut 0).unwrap();
+            let smesh = StaticMesh::from_bytes(&input_buf).unwrap();
 
-            let mut out_buf = Vec::with_capacity(input_buf.len());
-            let mut w = BufWriter::new(&mut out_buf);
-
-            smesh.write(&mut w, &mut 0).unwrap();
-            drop(w);
+            let out_buf = smesh.to_bytes();
 
             if out_buf != input_buf {
                 num_failed += 1;
@@ -644,16 +626,18 @@ mod tests {
                 );
             }
         }
-        println!("num_failed: {num_failed:?} / {NUM_SMESH:?}");
+        println!("num_tested: {num_tested}, num_failed: {num_failed} / {NUM_SMESH}");
+        assert!(num_tested > 0);
         assert_eq!(num_failed, 0);
     }
 
     #[cfg(not(feature = "no_gamedata"))]
     #[test]
     fn test_cycle_every_cmesh_to_end() {
-        let samples_path = PathBuf::from("../../samples/meshes_extracted");
+        let samples_path = PathBuf::from("../../samples/old/meshes_extracted");
 
         let mut num_failed = 0;
+        let mut num_tested = 0;
         for entry in std::fs::read_dir(samples_path).unwrap() {
             let entry = entry.unwrap();
             let path = entry.path();
@@ -661,15 +645,12 @@ mod tests {
             if !entry.metadata().unwrap().is_file() || path.extension().unwrap() != "cmesh_pc" {
                 continue;
             }
+            num_tested += 1;
 
             let input_buf = std::fs::read(&path).unwrap();
-            let smesh = StaticMesh::from_data(&input_buf, &mut 0).unwrap();
+            let smesh = StaticMesh::from_bytes(&input_buf).unwrap();
 
-            let mut out_buf = Vec::with_capacity(input_buf.len());
-            let mut w = BufWriter::new(&mut out_buf);
-
-            smesh.write(&mut w, &mut 0).unwrap();
-            drop(w);
+            let out_buf = smesh.to_bytes();
 
             if out_buf != input_buf {
                 num_failed += 1;
@@ -681,7 +662,8 @@ mod tests {
                 );
             }
         }
-        println!("num_failed: {num_failed:?} / {NUM_CMESH:?}");
+        println!("num_tested: {num_tested}, num_failed: {num_failed} / {NUM_CMESH}");
+        assert!(num_tested > 0);
         assert_eq!(num_failed, 0);
     }
 }

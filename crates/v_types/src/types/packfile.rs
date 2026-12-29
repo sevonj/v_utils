@@ -28,11 +28,9 @@ pub struct Packfile {
     pub len_entries: i32,
     pub len_stems: i32,
     pub len_exts: i32,
-    /// Label from SRTT.
-    /// Uncompressed size
+    /// Uncompressed size (Source: SRTT).
     pub len_data: i32,
-    /// Label from SRTT
-    /// Always -1 in SR2PC, whic doesn't use compression?
+    /// Compressed size (Source: SRTT). Always -1 in SR2PC, which never uses compression?
     pub len_compressed: i32,
     /// Label from SRTT
     pub ptr_entries: i32,
@@ -73,6 +71,7 @@ impl Packfile {
     pub const VERSION: u32 = 4;
     /// "The header is actually different pieces aligned to 2048 bytes for historical cd drive reasons..."
     pub const SECTOR_SIZE: usize = 0x800;
+    pub const SIZE: usize = 0x180;
 
     /// Entry data is compressed
     pub const FLAG_COMPRESSED: i32 = 1;
@@ -113,7 +112,7 @@ impl Packfile {
         offset.div_ceil(Self::SECTOR_SIZE) * Self::SECTOR_SIZE
     }
 
-    pub fn from_data(buf: &[u8]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
         check_fits_buf::<Self>(buf)?;
 
         let magic = read_i32_le(buf, 0);
@@ -165,7 +164,7 @@ impl Packfile {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(size_of::<Self>());
+        let mut bytes = Vec::with_capacity(Self::SIZE);
         bytes.extend_from_slice(&Self::SIGNATURE.to_le_bytes());
         bytes.extend_from_slice(&self.version.to_le_bytes());
         bytes.extend_from_slice(&self.packfile_name_bufs);
@@ -188,8 +187,8 @@ impl Packfile {
     pub fn read_entries(&self, buf: &[u8]) -> Result<Vec<PackfileEntry>, VolitionError> {
         let mut entries = Vec::with_capacity(self.num_files as usize);
         for i in 0..self.num_files as usize {
-            let off = Self::SECTOR_SIZE + i * size_of::<PackfileEntry>();
-            entries.push(PackfileEntry::from_data(&buf[off..])?);
+            let off = Self::SECTOR_SIZE + i * PackfileEntry::SIZE;
+            entries.push(PackfileEntry::from_bytes(&buf[off..])?);
         }
         Ok(entries)
     }
@@ -266,7 +265,9 @@ impl Default for PackfileEntry {
 }
 
 impl PackfileEntry {
-    pub fn from_data(buf: &[u8]) -> Result<Self, VolitionError> {
+    pub const SIZE: usize = 28;
+
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
         check_fits_buf::<Self>(buf)?;
 
         let runtime_14 = read_i32_le(buf, 0x14);
@@ -300,7 +301,7 @@ impl PackfileEntry {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(size_of::<Self>());
+        let mut bytes = Vec::with_capacity(Self::SIZE);
         bytes.extend_from_slice(&self.off_stem.to_le_bytes());
         bytes.extend_from_slice(&self.off_ext.to_le_bytes());
         bytes.extend_from_slice(&self.unknown_08.to_le_bytes());
@@ -318,24 +319,24 @@ mod tests {
 
     #[test]
     fn test_packfile_size() {
-        assert_eq!(size_of::<Packfile>(), 0x180)
+        assert_eq!(size_of::<Packfile>(), Packfile::SIZE)
     }
 
     #[test]
     fn test_packfile_serialize_size() {
-        assert_eq!(Packfile::default().to_bytes().len(), size_of::<Packfile>())
+        assert_eq!(Packfile::default().to_bytes().len(), Packfile::SIZE)
     }
 
     #[test]
     fn test_packfile_entry_size() {
-        assert_eq!(size_of::<PackfileEntry>(), 28)
+        assert_eq!(size_of::<PackfileEntry>(), PackfileEntry::SIZE)
     }
 
     #[test]
     fn test_packfile_entry_serialize_size() {
         assert_eq!(
             PackfileEntry::default().to_bytes().len(),
-            size_of::<PackfileEntry>()
+            PackfileEntry::SIZE
         )
     }
 }

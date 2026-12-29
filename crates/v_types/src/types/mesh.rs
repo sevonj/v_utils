@@ -51,12 +51,11 @@ pub struct LodMeshHeader {
 }
 
 impl LodMeshHeader {
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
-        check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
+    pub const SIZE: usize = 0x28;
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        check_fits_buf::<Self>(buf)?;
+
         let num_lods = read_u32_le(buf, 0x1c);
         if num_lods > MAX_LODS {
             return Err(VolitionError::ValueTooHigh {
@@ -91,7 +90,7 @@ impl LodMeshHeader {
         }
 
         Ok(Self {
-            bbox: AABB::from_le_unsized(buf)?,
+            bbox: AABB::from_bytes(buf)?,
             flags: read_i32_le(buf, 0x18),
             num_lods,
             ptr_geometry,
@@ -99,13 +98,13 @@ impl LodMeshHeader {
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x00..0x18].copy_from_slice(&self.bbox.to_le_bytes());
-        bytes[0x18..0x1c].copy_from_slice(&self.flags.to_le_bytes());
-        bytes[0x1c..0x20].copy_from_slice(&self.num_lods.to_le_bytes());
-        bytes[0x20..0x24].copy_from_slice(&self.ptr_geometry.to_le_bytes());
-        bytes[0x24..0x28].copy_from_slice(&self.ptr_shadow_geometry.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.bbox.to_bytes());
+        bytes.extend_from_slice(&self.flags.to_le_bytes());
+        bytes.extend_from_slice(&self.num_lods.to_le_bytes());
+        bytes.extend_from_slice(&self.ptr_geometry.to_le_bytes());
+        bytes.extend_from_slice(&self.ptr_shadow_geometry.to_le_bytes());
         bytes
     }
 
@@ -113,53 +112,50 @@ impl LodMeshHeader {
         self.ptr_shadow_geometry == -1
     }
 
-    #[allow(clippy::type_complexity)]
-    pub fn read_meshes(
+    /// Returns (render_data, shadow_data, end_offset).
+    pub fn read_headers_and_surfaces(
         &self,
         buf: &[u8],
-        data_offset: &mut usize,
+        start_offset: usize,
     ) -> Result<
-        Vec<(
-            (MeshHeader, Vec<Surface>),
-            Option<(MeshHeader, Vec<Surface>)>,
-        )>,
+        (
+            Vec<(MeshHeader, Vec<Surface>)>,
+            Vec<Option<(MeshHeader, Vec<Surface>)>>,
+            usize,
+        ),
         VolitionError,
     > {
-        align(data_offset, 16);
+        let mut offset = aligned(start_offset, 16);
         let num_lods = self.num_lods as usize;
 
         let mut render_headers = Vec::with_capacity(num_lods);
         for _ in 0..num_lods {
-            render_headers.push(MeshHeader::from_le_unsized(&buf[*data_offset..])?);
-            *data_offset += size_of::<MeshHeader>();
+            render_headers.push(MeshHeader::from_bytes(&buf[offset..])?);
+            offset += MeshHeader::SIZE;
         }
 
         let shadow_headers = if self.has_shadow_meshes() {
             let mut headers = Vec::with_capacity(num_lods);
             for _ in 0..num_lods {
-                headers.push(Some(MeshHeader::from_le_unsized(&buf[*data_offset..])?));
-                *data_offset += size_of::<MeshHeader>();
+                headers.push(Some(MeshHeader::from_bytes(&buf[offset..])?));
+                offset += MeshHeader::SIZE;
             }
             headers
         } else {
             vec![None; num_lods]
         };
 
-        assert_eq!(render_headers.len(), num_lods);
-        assert_eq!(shadow_headers.len(), num_lods);
-
-        #[allow(clippy::type_complexity)]
-        let mut ret: Vec<(
-            (MeshHeader, Vec<Surface>),
-            Option<(MeshHeader, Vec<Surface>)>,
-        )> = Vec::with_capacity(num_lods);
+        let mut ret_render = Vec::with_capacity(num_lods);
+        let mut ret_shadow = Vec::with_capacity(num_lods);
 
         for (ghead, chead) in render_headers.into_iter().zip(shadow_headers) {
-            let g_surfs = ghead.read_surfaces(buf, data_offset)?;
+            let g_surfs = ghead.read_surfaces(buf, offset)?;
+            offset += ghead.num_surfaces as usize * Surface::SIZE;
             let g = (ghead, g_surfs);
 
             let c = if let Some(header) = chead {
-                let surfaces = header.read_surfaces(buf, data_offset)?;
+                let surfaces = header.read_surfaces(buf, offset)?;
+                offset += header.num_surfaces as usize * Surface::SIZE;
                 for surf in &surfaces {
                     if surf.vbuf != 0 {
                         return Err(VolitionError::ExpectedExactValue {
@@ -174,34 +170,34 @@ impl LodMeshHeader {
                 None
             };
 
-            ret.push((g, c));
+            ret_render.push(g);
+            ret_shadow.push(c);
         }
 
-        Ok(ret)
+        Ok((ret_render, ret_shadow, offset))
     }
 
-    #[allow(clippy::type_complexity)]
-    pub fn read_data(
+    /// Reads index/vertex buffers from buf
+    /// Returns (LodMeshData vec, end_offset).
+    pub fn read_buffers(
         &self,
         buf: &[u8],
-        data_offset: &mut usize,
-        ret: Vec<(
-            (MeshHeader, Vec<Surface>),
-            Option<(MeshHeader, Vec<Surface>)>,
-        )>,
-    ) -> Result<Vec<LodMeshData>, VolitionError> {
+        start_offset: usize,
+        render: Vec<(MeshHeader, Vec<Surface>)>,
+        shadow: Vec<Option<(MeshHeader, Vec<Surface>)>>,
+    ) -> Result<(Vec<LodMeshData>, usize), VolitionError> {
+        let mut offset = start_offset;
         let num_lods = self.num_lods as usize;
-
         let mut meshes: Vec<LodMeshData> = Vec::with_capacity(num_lods);
 
-        for (gdata, cdata) in ret {
+        for (gdata, cdata) in render.into_iter().zip(shadow) {
             let mesh = {
                 let (surface_header, surfaces) = gdata;
 
-                align(data_offset, 4);
-                let index_header = IndexBuffer::from_le_unsized(&buf[*data_offset..])?;
+                offset = aligned(offset, 4);
+                let index_header = IndexBuffer::from_bytes(&buf[offset..])?;
                 let num_vertex_buffers = index_header.num_vertex_buffers as usize;
-                *data_offset += size_of::<IndexBuffer>();
+                offset += IndexBuffer::SIZE;
 
                 if index_header.mesh_type != 0 {
                     return Err(VolitionError::ExpectedExactValue {
@@ -213,8 +209,8 @@ impl LodMeshHeader {
 
                 let mut vertex_headers = Vec::with_capacity(num_vertex_buffers);
                 for _ in 0..index_header.num_vertex_buffers {
-                    vertex_headers.push(VertexBuffer::from_le_unsized(&buf[*data_offset..])?);
-                    *data_offset += size_of::<VertexBuffer>();
+                    vertex_headers.push(VertexBuffer::from_bytes(&buf[offset..])?);
+                    offset += VertexBuffer::SIZE;
                 }
 
                 Mesh {
@@ -226,8 +222,8 @@ impl LodMeshHeader {
             };
 
             let shadow_mesh = if let Some((surface_header, surfaces)) = cdata {
-                align(data_offset, 4);
-                let index_header = IndexBuffer::from_le_unsized(&buf[*data_offset..])?;
+                offset = aligned(offset, 4);
+                let index_header = IndexBuffer::from_bytes(&buf[offset..])?;
 
                 let num_vertex_buffers = index_header.num_vertex_buffers as usize;
                 if num_vertex_buffers != 1 {
@@ -238,7 +234,7 @@ impl LodMeshHeader {
                     });
                 }
 
-                *data_offset += size_of::<IndexBuffer>();
+                offset += IndexBuffer::SIZE;
 
                 if index_header.mesh_type != 7 {
                     return Err(VolitionError::ExpectedExactValue {
@@ -248,17 +244,9 @@ impl LodMeshHeader {
                     });
                 }
 
-                if index_header.num_vertex_buffers != 1 {
-                    return Err(VolitionError::ExpectedExactValue {
-                        field: "IndexBufferHeader::num_vertex_buffers (shadow mesh)",
-                        expected: 1,
-                        got: index_header.num_vertex_buffers as i32,
-                    });
-                }
-
                 let mut vertex_headers = Vec::with_capacity(num_vertex_buffers);
                 for _ in 0..index_header.num_vertex_buffers {
-                    let vertex_header = VertexBuffer::from_le_unsized(&buf[*data_offset..])?;
+                    let vertex_header = VertexBuffer::from_bytes(&buf[offset..])?;
 
                     if vertex_header.has_normals() {
                         return Err(VolitionError::UnexpectedValue {
@@ -283,7 +271,7 @@ impl LodMeshHeader {
                     }
 
                     vertex_headers.push(vertex_header);
-                    *data_offset += size_of::<VertexBuffer>();
+                    offset += VertexBuffer::SIZE;
                 }
 
                 Some(Mesh {
@@ -299,18 +287,18 @@ impl LodMeshHeader {
             let (shadow_vbuf, shadow_ibuf) = if let Some(mesh) = &shadow_mesh {
                 let num_indices = mesh.index_header.num_indices as usize;
 
-                align(data_offset, 16);
+                offset = aligned(offset, 16);
                 let mut len_shadow_vbuf = 0;
                 for vhead in &mesh.vertex_headers {
                     len_shadow_vbuf += vhead.num_vertices as usize * vhead.stride as usize;
-                    align(&mut len_shadow_vbuf, 16);
+                    len_shadow_vbuf = aligned(len_shadow_vbuf, 16);
                 }
-                let shadow_vbuf = buf[*data_offset..(*data_offset + len_shadow_vbuf)].to_vec();
-                *data_offset += len_shadow_vbuf;
+                let shadow_vbuf = buf[offset..(offset + len_shadow_vbuf)].to_vec();
+                offset += len_shadow_vbuf;
 
                 let len_shadow_ibuf = num_indices * 2;
-                let shadow_ibuf = buf[*data_offset..(*data_offset + len_shadow_ibuf)].to_vec();
-                *data_offset += len_shadow_ibuf;
+                let shadow_ibuf = buf[offset..(offset + len_shadow_ibuf)].to_vec();
+                offset += len_shadow_ibuf;
 
                 (shadow_vbuf, shadow_ibuf)
             } else {
@@ -324,7 +312,7 @@ impl LodMeshHeader {
                 shadow_ibuf,
             });
         }
-        Ok(meshes)
+        Ok((meshes, offset))
     }
 }
 
@@ -346,82 +334,79 @@ pub struct LodMeshHeaderExt {
 }
 
 impl LodMeshHeaderExt {
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
-        check_fits_buf::<Self>(buf)?;
-        Ok(Self::from_le_bytes(
-            buf[..size_of::<Self>()].try_into().unwrap(),
-        ))
-    }
+    pub const SIZE: usize = 0x14;
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Self {
-        Self {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        check_fits_buf::<Self>(buf)?;
+        Ok(Self {
             ptr_unk_a: read_i32_le(buf, 0x0),
             ptr_unk_b: read_i32_le(buf, 0x4),
             num_unk_b: read_u16_le(buf, 0x8),
             num_unk_c: read_u16_le(buf, 0xa),
             ptr_unk_c: read_i32_le(buf, 0xc),
             ptr_unk_d: read_i32_le(buf, 0x10),
-        }
+        })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x00..0x04].copy_from_slice(&self.ptr_unk_a.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&self.ptr_unk_b.to_le_bytes());
-        bytes[0x08..0x0a].copy_from_slice(&self.num_unk_b.to_le_bytes());
-        bytes[0x0a..0x0c].copy_from_slice(&self.num_unk_c.to_le_bytes());
-        bytes[0x0c..0x10].copy_from_slice(&self.ptr_unk_c.to_le_bytes());
-        bytes[0x10..0x14].copy_from_slice(&self.ptr_unk_d.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.ptr_unk_a.to_le_bytes());
+        bytes.extend_from_slice(&self.ptr_unk_b.to_le_bytes());
+        bytes.extend_from_slice(&self.num_unk_b.to_le_bytes());
+        bytes.extend_from_slice(&self.num_unk_c.to_le_bytes());
+        bytes.extend_from_slice(&self.ptr_unk_c.to_le_bytes());
+        bytes.extend_from_slice(&self.ptr_unk_d.to_le_bytes());
         bytes
     }
 
+    /// Returns (LodMeshExtData, end_offset).
     pub fn read_data(
         &self,
         num_lods: usize,
         buf: &[u8],
-        data_offset: &mut usize,
-    ) -> Result<LodMeshExtData, VolitionError> {
-        align(data_offset, 4);
+        start_offset: usize,
+    ) -> Result<(LodMeshExtData, usize), VolitionError> {
+        let mut offset = aligned(start_offset, 4);
         let mut unk_c = Vec::with_capacity(self.num_unk_c as usize);
         for _ in 0..self.num_unk_c {
-            check_fits_buf::<[u8; ExtUnkC::SIZE]>(&buf[*data_offset..])?;
-            unk_c.push(ExtUnkC::from_le_bytes(&read_bytes(buf, *data_offset)));
-            *data_offset += ExtUnkC::SIZE;
+            check_fits_buf::<[u8; ExtUnkC::SIZE]>(&buf[offset..])?;
+            unk_c.push(ExtUnkC::from_bytes(&buf[offset..])?);
+            offset += ExtUnkC::SIZE;
         }
-        align(data_offset, 4);
+        offset = aligned(offset, 4);
         for c in &mut unk_c {
             for _ in 0..c.num_entries {
-                check_fits_buf::<[u8; 16]>(&buf[*data_offset..])?;
+                check_fits_buf::<[u8; 16]>(&buf[offset..])?;
                 c.entries.push(ExtUnkCEntry {
-                    texture_idx: read_i32_le(buf, *data_offset),
-                    unk_04: read_bytes(buf, *data_offset + 4),
+                    texture_idx: read_i32_le(buf, offset),
+                    unk_04: read_bytes(buf, offset + 4),
                 });
-                *data_offset += 16;
+                offset += 16;
             }
         }
 
         let unk_b = if self.ptr_unk_b != 0 {
-            align(data_offset, 4);
+            offset = aligned(offset, 4);
             let mut lods = Vec::with_capacity(num_lods);
             for _ in 0..num_lods {
-                lods.push(read_i32_le(buf, *data_offset));
-                *data_offset += 4;
+                lods.push(read_i32_le(buf, offset));
+                offset += 4;
             }
             let mut ret = Vec::with_capacity(num_lods);
             for ptr in lods {
-                align(data_offset, 4);
+                offset = aligned(offset, 4);
                 let mut entries = Vec::with_capacity(self.num_unk_b as usize);
                 for _ in 0..self.num_unk_b {
-                    check_fits_buf::<[u8; ExtUnkB::SIZE]>(&buf[*data_offset..])?;
-                    entries.push(ExtUnkB::from_le_bytes(&read_bytes(buf, *data_offset)));
-                    *data_offset += ExtUnkB::SIZE;
+                    check_fits_buf::<[u8; ExtUnkB::SIZE]>(&buf[offset..])?;
+                    entries.push(ExtUnkB::from_bytes(&buf[offset..])?);
+                    offset += ExtUnkB::SIZE;
                 }
                 for b in &mut entries {
-                    align(data_offset, 4);
+                    offset = aligned(offset, 4);
                     for _ in 0..b.num_entries {
-                        check_fits_buf::<[u8; 16]>(&buf[*data_offset..])?;
-                        b.entries.push(read_bytes(buf, *data_offset));
-                        *data_offset += 16;
+                        check_fits_buf::<[u8; 16]>(&buf[offset..])?;
+                        b.entries.push(read_bytes(buf, offset));
+                        offset += 16;
                     }
                 }
                 ret.push(ExtUnkBLod { ptr, entries });
@@ -432,24 +417,24 @@ impl LodMeshHeaderExt {
         };
 
         let unk_a = if self.ptr_unk_a != 0 {
-            align(data_offset, 4);
+            offset = aligned(offset, 4);
             let mut ret = Vec::with_capacity(num_lods);
             for _ in 0..num_lods {
-                check_fits_buf::<[u8; 8]>(&buf[*data_offset..])?;
+                check_fits_buf::<[u8; 8]>(&buf[offset..])?;
                 ret.push(ExtUnkA {
-                    num_entries: read_u16_le(buf, *data_offset),
-                    unk_02: read_u16_le(buf, *data_offset + 2),
-                    ptr: read_i32_le(buf, *data_offset + 4),
+                    num_entries: read_u16_le(buf, offset),
+                    unk_02: read_u16_le(buf, offset + 2),
+                    ptr: read_i32_le(buf, offset + 4),
                     entries: vec![],
                 });
-                *data_offset += 8;
+                offset += 8;
             }
             for a in &mut ret {
-                align(data_offset, 4);
+                offset = aligned(offset, 4);
                 for _ in 0..a.num_entries {
-                    check_fits_buf::<[u8; 8]>(&buf[*data_offset..])?;
-                    a.entries.push(read_bytes(buf, *data_offset));
-                    *data_offset += 8;
+                    check_fits_buf::<[u8; 8]>(&buf[offset..])?;
+                    a.entries.push(read_bytes(buf, offset));
+                    offset += 8;
                 }
             }
             Some(ret)
@@ -458,11 +443,11 @@ impl LodMeshHeaderExt {
         };
 
         let unk_d = if self.ptr_unk_d != 0 {
-            align(data_offset, 4);
+            offset = aligned(offset, 4);
             let mut ret = Vec::with_capacity(num_lods);
             for _ in 0..num_lods {
-                check_fits_buf::<[u8; 8]>(&buf[*data_offset..])?;
-                let num_indices = read_i32_le(buf, *data_offset);
+                check_fits_buf::<[u8; 8]>(&buf[offset..])?;
+                let num_indices = read_i32_le(buf, offset);
                 if num_indices < 0 {
                     return Err(VolitionError::UnexpectedValue {
                         desc: "ExtUnkD::num_indices can't be negative",
@@ -471,17 +456,17 @@ impl LodMeshHeaderExt {
                 }
                 ret.push(ExtUnkD {
                     num_indices,
-                    ptr: read_i32_le(buf, *data_offset + 4),
+                    ptr: read_i32_le(buf, offset + 4),
                     indices: vec![],
                 });
-                *data_offset += 8;
+                offset += 8;
             }
             for d in &mut ret {
-                align(data_offset, 16);
-                check_fits_buf::<u16>(&buf[*data_offset..])?;
+                offset = aligned(offset, 16);
+                check_fits_buf::<u16>(&buf[offset..])?;
                 for _ in 0..d.num_indices {
-                    d.indices.push(read_u16_le(buf, *data_offset));
-                    *data_offset += 2;
+                    d.indices.push(read_u16_le(buf, offset));
+                    offset += 2;
                 }
             }
             Some(ret)
@@ -489,12 +474,15 @@ impl LodMeshHeaderExt {
             None
         };
 
-        Ok(LodMeshExtData {
-            unk_c,
-            unk_b,
-            unk_a,
-            unk_d,
-        })
+        Ok((
+            LodMeshExtData {
+                unk_c,
+                unk_b,
+                unk_a,
+                unk_d,
+            },
+            offset,
+        ))
     }
 }
 
@@ -511,81 +499,78 @@ pub struct LodMeshExtData {
 }
 
 impl LodMeshExtData {
-    pub fn write<W: std::io::Write>(
-        &self,
-        w: &mut W,
-        data_offset: &mut usize,
-    ) -> Result<(), std::io::Error> {
-        align_pad(w, data_offset, 4)?;
-        for c in &self.unk_c {
-            w.write_all(&c.to_le_bytes())?;
-            *data_offset += ExtUnkC::SIZE;
+    pub fn to_bytes(&self, start_offset: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+
+        macro_rules! align_pad {
+            ($align:expr) => {
+                while (start_offset + out.len()) % $align != 0 {
+                    out.push(0);
+                }
+            };
         }
-        align_pad(w, data_offset, 4)?;
+
+        align_pad!(4);
+        for c in &self.unk_c {
+            out.extend_from_slice(&c.to_bytes());
+        }
+        align_pad!(4);
         for c in &self.unk_c {
             for entry in &c.entries {
-                w.write_all(&entry.texture_idx.to_le_bytes())?;
-                w.write_all(&entry.unk_04)?;
-                *data_offset += 16;
+                out.extend_from_slice(&entry.texture_idx.to_le_bytes());
+                out.extend_from_slice(&entry.unk_04);
             }
         }
 
         if let Some(unk_b) = &self.unk_b {
-            align_pad(w, data_offset, 4)?;
+            align_pad!(4);
             for lod in unk_b {
-                w.write_all(&lod.ptr.to_le_bytes())?;
-                *data_offset += 4;
+                out.extend_from_slice(&lod.ptr.to_le_bytes());
             }
             for lod in unk_b {
-                align_pad(w, data_offset, 4)?;
+                align_pad!(4);
                 for b in &lod.entries {
-                    w.write_all(&b.to_le_bytes())?;
-                    *data_offset += ExtUnkB::SIZE;
+                    out.extend_from_slice(&b.to_bytes());
                 }
                 for b in &lod.entries {
-                    align_pad(w, data_offset, 4)?;
+                    align_pad!(4);
                     for entry in &b.entries {
-                        w.write_all(entry)?;
-                        *data_offset += 16;
+                        out.extend_from_slice(entry);
                     }
                 }
             }
         }
 
         if let Some(unk_a) = &self.unk_a {
-            align_pad(w, data_offset, 4)?;
+            align_pad!(4);
             for a in unk_a {
-                w.write_all(&a.num_entries.to_le_bytes())?;
-                w.write_all(&a.unk_02.to_le_bytes())?;
-                w.write_all(&a.ptr.to_le_bytes())?;
-                *data_offset += 8;
+                out.extend_from_slice(&a.num_entries.to_le_bytes());
+                out.extend_from_slice(&a.unk_02.to_le_bytes());
+                out.extend_from_slice(&a.ptr.to_le_bytes());
             }
             for a in unk_a {
-                align_pad(w, data_offset, 4)?;
+                align_pad!(4);
                 for entry in &a.entries {
-                    w.write_all(entry)?;
-                    *data_offset += 8;
+                    out.extend_from_slice(entry);
                 }
             }
         }
 
         if let Some(unk_d) = &self.unk_d {
-            align_pad(w, data_offset, 4)?;
+            align_pad!(4);
             for d in unk_d {
-                w.write_all(&d.num_indices.to_le_bytes())?;
-                w.write_all(&d.ptr.to_le_bytes())?;
-                *data_offset += 8;
+                out.extend_from_slice(&d.num_indices.to_le_bytes());
+                out.extend_from_slice(&d.ptr.to_le_bytes());
             }
             for d in unk_d {
-                align_pad(w, data_offset, 16)?;
+                align_pad!(16);
                 for idx in &d.indices {
-                    w.write_all(&idx.to_le_bytes())?;
-                    *data_offset += 2;
+                    out.extend_from_slice(&idx.to_le_bytes());
                 }
             }
         }
 
-        Ok(())
+        out
     }
 }
 
@@ -605,8 +590,9 @@ pub struct ExtUnkC {
 impl ExtUnkC {
     pub const SIZE: usize = 0x10;
 
-    pub fn from_le_bytes(buf: &[u8; Self::SIZE]) -> Self {
-        Self {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        check_fits_buf::<[u8; Self::SIZE]>(buf)?;
+        Ok(Self {
             unk_00: read_u32_le(buf, 0x0),
             unk_04: read_u32_le(buf, 0x4),
             flags: buf[0x8],
@@ -614,17 +600,17 @@ impl ExtUnkC {
             num_entries: read_u16_le(buf, 0xa),
             ptr_entries: read_i32_le(buf, 0xc),
             entries: vec![],
-        }
+        })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; Self::SIZE] {
-        let mut bytes = [0; Self::SIZE];
-        bytes[0x00..0x04].copy_from_slice(&self.unk_00.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&self.unk_04.to_le_bytes());
-        bytes[0x08] = self.flags;
-        bytes[0x09] = self.unk_09;
-        bytes[0x0a..0x0c].copy_from_slice(&self.num_entries.to_le_bytes());
-        bytes[0x0c..0x10].copy_from_slice(&self.ptr_entries.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.unk_00.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_04.to_le_bytes());
+        bytes.push(self.flags);
+        bytes.push(self.unk_09);
+        bytes.extend_from_slice(&self.num_entries.to_le_bytes());
+        bytes.extend_from_slice(&self.ptr_entries.to_le_bytes());
         bytes
     }
 }
@@ -658,22 +644,23 @@ pub struct ExtUnkB {
 impl ExtUnkB {
     pub const SIZE: usize = 0xc;
 
-    pub fn from_le_bytes(buf: &[u8; Self::SIZE]) -> Self {
-        Self {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        check_fits_buf::<[u8; Self::SIZE]>(buf)?;
+        Ok(Self {
             unk_00: read_u32_le(buf, 0x0),
             ptr_entries: read_i32_le(buf, 0x4),
             num_entries: read_u16_le(buf, 0x8),
             unk_0a: read_u16_le(buf, 0xa),
             entries: vec![],
-        }
+        })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; Self::SIZE] {
-        let mut bytes = [0; Self::SIZE];
-        bytes[0x00..0x04].copy_from_slice(&self.unk_00.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&self.ptr_entries.to_le_bytes());
-        bytes[0x08..0x0a].copy_from_slice(&self.num_entries.to_le_bytes());
-        bytes[0x0a..0x0c].copy_from_slice(&self.unk_0a.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.unk_00.to_le_bytes());
+        bytes.extend_from_slice(&self.ptr_entries.to_le_bytes());
+        bytes.extend_from_slice(&self.num_entries.to_le_bytes());
+        bytes.extend_from_slice(&self.unk_0a.to_le_bytes());
         bytes
     }
 }
@@ -721,12 +708,11 @@ pub struct MeshHeader {
 }
 
 impl MeshHeader {
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
-        check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
+    pub const SIZE: usize = 0x10;
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        check_fits_buf::<Self>(buf)?;
+
         let num_surfaces = read_u16_le(buf, 0x2);
         if num_surfaces > MAX_SURFACES {
             return Err(VolitionError::ValueTooHigh {
@@ -771,26 +757,21 @@ impl MeshHeader {
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x00..0x02].copy_from_slice(&self.unk_00.to_le_bytes());
-        bytes[0x02..0x04].copy_from_slice(&self.num_surfaces.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&(-1_i32).to_le_bytes());
-        bytes[0x08..0x0c].copy_from_slice(&(-1_i32).to_le_bytes());
-        bytes[0x0c..0x10].copy_from_slice(&0_i32.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.unk_00.to_le_bytes());
+        bytes.extend_from_slice(&self.num_surfaces.to_le_bytes());
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+        bytes.extend_from_slice(&0_i32.to_le_bytes());
         bytes
     }
 
-    pub fn read_surfaces(
-        &self,
-        buf: &[u8],
-        data_offset: &mut usize,
-    ) -> Result<Vec<Surface>, VolitionError> {
+    pub fn read_surfaces(&self, buf: &[u8], offset: usize) -> Result<Vec<Surface>, VolitionError> {
         let num_surfaces = self.num_surfaces as usize;
         let mut surfaces = Vec::with_capacity(num_surfaces);
-        for _ in 0..num_surfaces {
-            surfaces.push(Surface::from_le_unsized(&buf[*data_offset..])?);
-            *data_offset += size_of::<Surface>();
+        for i in 0..num_surfaces {
+            surfaces.push(Surface::from_bytes(&buf[offset + i * Surface::SIZE..])?);
         }
         Ok(surfaces)
     }
@@ -811,12 +792,9 @@ pub struct Surface {
 }
 
 impl Surface {
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
-        check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
+    pub const SIZE: usize = 0x10;
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
         check_fits_buf::<Self>(buf)?;
         Ok(Self {
             vbuf: read_u32_le(buf, 0x0),
@@ -827,13 +805,13 @@ impl Surface {
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x00..0x04].copy_from_slice(&self.vbuf.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&self.start_index.to_le_bytes());
-        bytes[0x08..0x0c].copy_from_slice(&self.start_vertex.to_le_bytes());
-        bytes[0x0c..0x0e].copy_from_slice(&self.num_indices.to_le_bytes());
-        bytes[0x0e..0x10].copy_from_slice(&self.material.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.vbuf.to_le_bytes());
+        bytes.extend_from_slice(&self.start_index.to_le_bytes());
+        bytes.extend_from_slice(&self.start_vertex.to_le_bytes());
+        bytes.extend_from_slice(&self.num_indices.to_le_bytes());
+        bytes.extend_from_slice(&self.material.to_le_bytes());
         bytes
     }
 }
@@ -854,12 +832,11 @@ pub struct IndexBuffer {
 }
 
 impl IndexBuffer {
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
-        check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
+    pub const SIZE: usize = 0x14;
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
+        check_fits_buf::<Self>(buf)?;
+
         let runtime_08 = read_i32_le(buf, 0x8);
         if runtime_08 != -1 {
             return Err(VolitionError::ExpectedExactValue {
@@ -897,14 +874,14 @@ impl IndexBuffer {
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0x00..0x02].copy_from_slice(&self.mesh_type.to_le_bytes());
-        bytes[0x02..0x04].copy_from_slice(&self.num_vertex_buffers.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&self.num_indices.to_le_bytes());
-        bytes[0x08..0x0c].copy_from_slice(&(-1_i32).to_le_bytes());
-        bytes[0x0c..0x10].copy_from_slice(&(-1_i32).to_le_bytes());
-        bytes[0x10..0x14].copy_from_slice(&0_i32.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.extend_from_slice(&self.mesh_type.to_le_bytes());
+        bytes.extend_from_slice(&self.num_vertex_buffers.to_le_bytes());
+        bytes.extend_from_slice(&self.num_indices.to_le_bytes());
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+        bytes.extend_from_slice(&0_i32.to_le_bytes());
         bytes
     }
 }
@@ -924,6 +901,8 @@ pub struct VertexBuffer {
 }
 
 impl VertexBuffer {
+    pub const SIZE: usize = 0x10;
+
     pub const fn has_bones(&self) -> bool {
         self.attributes & V_ATTR_FLAG_BONES != 0
     }
@@ -959,12 +938,9 @@ impl VertexBuffer {
         vertex_attr_len(self.attributes)
     }
 
-    pub fn from_le_unsized(buf: &[u8]) -> Result<Self, VolitionError> {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self, VolitionError> {
         check_fits_buf::<Self>(buf)?;
-        Self::from_le_bytes(buf[..size_of::<Self>()].try_into().unwrap())
-    }
 
-    pub fn from_le_bytes(buf: &[u8; size_of::<Self>()]) -> Result<Self, VolitionError> {
         let attributes = buf[0];
         if attributes > 5 {
             return Err(VolitionError::UnexpectedValue {
@@ -1023,14 +999,14 @@ impl VertexBuffer {
         })
     }
 
-    pub fn to_le_bytes(&self) -> [u8; size_of::<Self>()] {
-        let mut bytes = [0; size_of::<Self>()];
-        bytes[0] = self.attributes;
-        bytes[1] = self.num_uv_channels;
-        bytes[0x02..0x04].copy_from_slice(&self.stride.to_le_bytes());
-        bytes[0x04..0x08].copy_from_slice(&self.num_vertices.to_le_bytes());
-        bytes[0x08..0x0c].copy_from_slice(&(-1_i32).to_le_bytes());
-        bytes[0x0c..0x10].copy_from_slice(&0_i32.to_le_bytes());
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::SIZE);
+        bytes.push(self.attributes);
+        bytes.push(self.num_uv_channels);
+        bytes.extend_from_slice(&self.stride.to_le_bytes());
+        bytes.extend_from_slice(&self.num_vertices.to_le_bytes());
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+        bytes.extend_from_slice(&0_i32.to_le_bytes());
         bytes
     }
 }
@@ -1070,8 +1046,8 @@ mod tests {
         buf.extend_from_slice(&(-1_i32).to_le_bytes()); // ptr_geom
         buf.extend_from_slice(&(-1_i32).to_le_bytes()); // ptr_shadow
 
-        let hed = LodMeshHeader::from_le_unsized(&buf).unwrap();
-        assert_eq!(buf, hed.to_le_bytes());
+        let hed = LodMeshHeader::from_bytes(&buf).unwrap();
+        assert_eq!(buf, hed.to_bytes());
     }
 
     #[test]
@@ -1084,8 +1060,8 @@ mod tests {
         buf.extend_from_slice(&(-1_i32).to_le_bytes()); // ptr_08
         buf.extend_from_slice(&0_i32.to_le_bytes()); // unk_0c
 
-        let hed = MeshHeader::from_le_unsized(&buf).unwrap();
-        assert_eq!(buf, hed.to_le_bytes());
+        let hed = MeshHeader::from_bytes(&buf).unwrap();
+        assert_eq!(buf, hed.to_bytes());
     }
 
     #[test]
@@ -1098,8 +1074,8 @@ mod tests {
         buf.extend_from_slice(&52_u16.to_le_bytes()); // num_indices
         buf.extend_from_slice(&7_i16.to_le_bytes()); // material
 
-        let hed = Surface::from_le_unsized(&buf).unwrap();
-        assert_eq!(buf, hed.to_le_bytes());
+        let hed = Surface::from_bytes(&buf).unwrap();
+        assert_eq!(buf, hed.to_bytes());
     }
 
     #[test]
@@ -1113,8 +1089,8 @@ mod tests {
         buf.extend_from_slice(&(-1_i32).to_le_bytes()); // runtime_0c
         buf.extend_from_slice(&0_i32.to_le_bytes()); // runtime_10
 
-        let hed = IndexBuffer::from_le_unsized(&buf).unwrap();
-        assert_eq!(buf, hed.to_le_bytes());
+        let hed = IndexBuffer::from_bytes(&buf).unwrap();
+        assert_eq!(buf, hed.to_bytes());
     }
 
     #[test]
@@ -1128,7 +1104,7 @@ mod tests {
         buf.extend_from_slice(&(-1_i32).to_le_bytes()); // ptr_render_data
         buf.extend_from_slice(&0_i32.to_le_bytes()); // unk_0c
 
-        let hed = VertexBuffer::from_le_unsized(&buf).unwrap();
-        assert_eq!(buf, hed.to_le_bytes());
+        let hed = VertexBuffer::from_bytes(&buf).unwrap();
+        assert_eq!(buf, hed.to_bytes());
     }
 }
